@@ -128,7 +128,7 @@ test("nested existing recipe flow shares its lock and only its top native backdr
   await page.getByLabel("Nombre del grupo").fill("Grupo modal");
   await page.getByRole("button", { name: "Guardar grupo" }).click();
   await page.getByRole("button", { name: "Agregar opción a Grupo modal" }).click();
-  await page.getByLabel("Nombre mostrado (opcional)").fill("Borrador conservado");
+  await page.getByLabel("Nombre mostrado").fill("Borrador conservado");
   await page.getByRole("button", { name: "Elegir receta" }).click();
   await page.getByRole("button", { name: /Nueva receta/ }).click();
   await expect(page.locator("dialog[open]:modal")).toHaveCount(1);
@@ -141,7 +141,7 @@ test("nested existing recipe flow shares its lock and only its top native backdr
   await expect(page.locator("body")).toHaveCSS("position", "fixed");
   await page.keyboard.press("Escape");
   await expect(page.locator("dialog[open]")).toHaveCount(1);
-  await expect(page.getByLabel("Nombre mostrado (opcional)")).toHaveValue("Borrador conservado");
+  await expect(page.getByLabel("Nombre mostrado")).toHaveValue("Borrador conservado");
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Descartar cambios", exact: true }).click();
   await expect(page.locator("dialog[open]")).toHaveCount(0);

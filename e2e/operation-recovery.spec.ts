@@ -177,7 +177,7 @@ test.describe("Operation recovery across page reloads (e2e/operation-recovery.sp
     await expect(optionModal).toBeVisible();
 
     // 5. Fill custom display name and open recipe picker
-    await optionModal.getByLabel("Nombre mostrado (opcional)").fill("Papas Rústicas");
+    await optionModal.getByLabel("Nombre mostrado").fill("Papas Rústicas");
     await optionModal.getByRole("button", { name: /Elegir receta/ }).click();
 
     // 6. Inside recipe picker, open new recipe dialog
@@ -229,7 +229,7 @@ test.describe("Operation recovery across page reloads (e2e/operation-recovery.sp
     await expect(restoredRecipeDialog).not.toBeVisible();
     const restoredOptionModal = page.getByRole("dialog", { name: "Agregar opción · Acompañamiento" });
     await expect(restoredOptionModal).toBeVisible();
-    await expect(restoredOptionModal.getByLabel("Nombre mostrado (opcional)")).toHaveValue("Papas Rústicas");
+    await expect(restoredOptionModal.getByLabel("Nombre mostrado")).toHaveValue("Papas Rústicas");
     await expect(restoredOptionModal.getByText("Receta asignada: Papas al Horno")).toBeVisible();
 
     // 12. Save option into slot
@@ -511,6 +511,7 @@ test.describe("Operation recovery across page reloads (e2e/operation-recovery.sp
     const recipeArticle = page.getByRole("article", { name: "Receta Hamburguesa" });
     await expect(recipeArticle).toBeVisible();
     await recipeArticle.getByRole("button", { name: "Asignar" }).click();
+    await page.getByLabel("Nombre mostrado").fill("Receta Hamburguesa");
     await page.getByRole("button", { name: "Guardar opción" }).click();
 
     // 5. Submit form: Stage 1 upload succeeds, Stage 2 offer creation times out

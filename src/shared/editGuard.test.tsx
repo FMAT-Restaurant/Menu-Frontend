@@ -114,11 +114,11 @@ test("a group confirms Escape within its existing dialog, preserves fields and f
 test("an option detects local edits without an onChangeDraft consumer and discards only after approval", () => {
   const close = jest.fn();
   render(<OptionModal isOpen slotName="Postres" initialData={null} onSave={jest.fn()} onClose={close} onOpenRecipePicker={jest.fn()} />);
-  fireEvent.change(screen.getByLabelText("Nombre mostrado (opcional)"), { target: { value: "Etiqueta" } });
+  fireEvent.change(screen.getByLabelText("Nombre mostrado"), { target: { value: "Etiqueta" } });
   fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
   expect(close).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Seguir editando" }));
-  expect(screen.getByLabelText("Nombre mostrado (opcional)")).toHaveValue("Etiqueta");
+  expect(screen.getByLabelText("Nombre mostrado")).toHaveValue("Etiqueta");
   fireEvent.click(screen.getByRole("button", { name: "Cerrar modal de opción" }));
   fireEvent.click(screen.getByRole("button", { name: "Descartar cambios" }));
   expect(close).toHaveBeenCalledTimes(1);
