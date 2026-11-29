@@ -114,6 +114,12 @@ export function validateOptionDraft(draft: OptionDraft, mode: "create" | "update
   if (draft.optionId !== undefined && !hasText(draft.optionId)) {
     return { valid: false, message: "La identidad de la opción existente no es válida." };
   }
+  if (draft.optionId && draft.originalSourceType && draft.originalSourceType !== draft.sourceType) {
+    return { valid: false, message: "No se puede cambiar el tipo de contenido de una opción existente." };
+  }
+  if (!hasText(draft.displayName)) {
+    return { valid: false, message: "Indica el nombre mostrado de la opción." };
+  }
   const common = {
     localId: draft.localId, optionId: draft.optionId, originalSourceType: draft.originalSourceType,
     displayName: draft.displayName.trim(), status: mode === "create" ? "ACTIVE" as const : draft.status,
@@ -132,22 +138,14 @@ export function optionRequest(draft: OptionDraft, mode: "update"): SlotOptionUpd
 export function optionRequest(draft: OptionDraft, mode: "create" | "update"): SlotOptionInput | SlotOptionUpdate {
   const result = validateOptionDraft(draft, mode);
   if (!result.valid) throw new Error(result.message);
-  const option = withResolvedDisplayName(result.value);
+  const option = result.value;
   return option.sourceType === "RECIPE"
     ? recipeOptionRequest(option, mode)
     : inventoryOptionRequest(option, mode);
 }
 
-type ResolvedOption = ValidatedOptionDraft & { displayName: string };
-
-function withResolvedDisplayName(option: ValidatedOptionDraft): ResolvedOption {
-  const sourceName = option.sourceType === "RECIPE" ? option.recipeName : option.inventoryItemName;
-  const fallbackName = option.sourceType === "RECIPE" ? "Receta" : "Insumo";
-  return { ...option, displayName: option.displayName || sourceName || fallbackName };
-}
-
 function recipeOptionRequest(
-  option: Extract<ResolvedOption, { sourceType: "RECIPE" }>,
+  option: Extract<ValidatedOptionDraft, { sourceType: "RECIPE" }>,
   mode: "create" | "update",
 ): SlotOptionInput | SlotOptionUpdate {
   const source = { sourceType: "RECIPE" as const, displayName: option.displayName };
@@ -164,7 +162,7 @@ function recipeOptionRequest(
 }
 
 function inventoryOptionRequest(
-  option: Extract<ResolvedOption, { sourceType: "INVENTORY_ITEM" }>,
+  option: Extract<ValidatedOptionDraft, { sourceType: "INVENTORY_ITEM" }>,
   mode: "create" | "update",
 ): SlotOptionInput | SlotOptionUpdate {
   const source = { sourceType: "INVENTORY_ITEM" as const, displayName: option.displayName };

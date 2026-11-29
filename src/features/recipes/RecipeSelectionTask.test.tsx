@@ -73,7 +73,7 @@ test("one dialog keeps option identity, query/page and recipe draft through back
   fireEvent.click(screen.getByRole("button", { name: "Guardar receta" }));
   await waitFor(() => expect(selected).toHaveBeenCalledTimes(1));
   expect(repo.createRecipe).toHaveBeenCalledTimes(1);
-  expect(screen.getByLabelText("Nombre mostrado (opcional)")).toHaveValue("Etiqueta propia");
+  expect(screen.getByLabelText("Nombre mostrado")).toHaveValue("Etiqueta propia");
   expect(screen.getByLabelText("Inactiva")).toBeChecked();
   expect(screen.getAllByRole("dialog")).toEqual([dialog]);
   expect(screen.getByRole("button", { name: /Elegir receta/ })).toHaveFocus();
@@ -186,7 +186,7 @@ test("local Escape handles repeated steps before the browser requests a native c
   expect(escape()).toBe(false);
   expect(screen.getByRole("button", { name: /Elegir receta/ })).toHaveFocus();
   expect(dialog).toHaveAttribute("open");
-  expect(screen.getByLabelText("Nombre mostrado (opcional)")).toHaveValue("Etiqueta propia");
+  expect(screen.getByLabelText("Nombre mostrado")).toHaveValue("Etiqueta propia");
   expect(escape()).toBe(false);
   expect(screen.getByRole("button", { name: "Seguir editando" })).toHaveFocus();
   expect(repo.createRecipe).not.toHaveBeenCalled();
