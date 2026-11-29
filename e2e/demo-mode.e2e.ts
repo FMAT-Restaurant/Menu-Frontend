@@ -91,6 +91,7 @@ test("entry uploads, editing, offer composition and state changes work without A
   await page.getByRole("button", { name: "Agregar opción a Principal" }).click();
   await page.getByRole("button", { name: "Elegir receta" }).click();
   await page.getByRole("article", { name: "Hamburguesa de res" }).getByRole("button", { name: "Asignar" }).click();
+  await page.getByLabel("Nombre mostrado").fill("Hamburguesa de res");
   await page.getByRole("button", { name: "Guardar opción" }).click();
   await page.getByRole("button", { name: "Guardar oferta", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Presentación demo", exact: true })).toBeVisible();

@@ -62,7 +62,7 @@ async function addRecipeOption(page: Page) {
   await expect(page.getByRole("button", { name: /Elegir artículo de inventario/ })).toBeVisible();
   await page.getByRole("button", { name: /Elegir receta/ }).click();
   await page.getByRole("article", { name: "Limonada de la casa", exact: true }).getByRole("button", { name: "Asignar", exact: true }).click();
-  await page.getByLabel("Nombre mostrado (opcional)").fill("Alternativa de limonada con nombre largo para comprobar opciones completas");
+  await page.getByLabel("Nombre mostrado").fill("Alternativa de limonada con nombre largo para comprobar opciones completas");
   await page.getByRole("button", { name: "Guardar opción", exact: true }).click();
 }
 async function measure(page: Page) {
@@ -125,7 +125,7 @@ test("UX09 existing inventory option remains editable and image replacement work
     await page.goto("/entries/demo-entry-burger/offers/demo-offer-combo/edit");
     await page.getByRole("button", { name: "Editar opción Agua mineral", exact: true }).click();
     await expect(page.getByText(/Insumo de inventario: Agua mineral/)).toBeVisible();
-    await page.getByLabel("Nombre mostrado (opcional)").fill("Agua mineral en vaso");
+    await page.getByLabel("Nombre mostrado").fill("Agua mineral en vaso");
     await page.getByRole("button", { name: "Guardar opción", exact: true }).click();
     await expect(page.getByText("Agua mineral en vaso", { exact: true })).toBeVisible();
     const imageControl = page.getByRole("button", { name: "Seleccionar o arrastrar imagen de la oferta", exact: true });

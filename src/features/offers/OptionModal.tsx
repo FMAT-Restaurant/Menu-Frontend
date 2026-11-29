@@ -178,6 +178,7 @@ export function OptionModal({
   const [validationError, setValidationError] = useState("");
   const [confirmClose, setConfirmClose] = useState(false);
   const [pendingSave, setPendingSave] = useState<ValidatedOptionDraft | null>(null);
+  const editedDraftRef = useRef<{ base: OptionDraft | null; value: OptionDraft } | null>(null);
   const openingDraftRef = useRef(draftSnapshot(initialData));
   const confirmRef = useRef<HTMLButtonElement>(null);
   const confirmationTriggerRef = useRef<HTMLElement | null>(null);
@@ -209,6 +210,7 @@ export function OptionModal({
 
   useEffect(() => {
     const initialState = getInitialOptionState(initialData, isCreateMode);
+    editedDraftRef.current = null;
     setDisplayName(initialState.displayName);
     setStatus(initialState.status);
     setSourceType(initialState.sourceType);
@@ -234,72 +236,51 @@ export function OptionModal({
 
   if (!isOpen) return null;
 
+  function editableDraft(): OptionDraft {
+    // A picker can update the parent before the local initialization effect runs.
+    // Read the controlled draft for both field edits and immediate submission.
+    if (onChangeDraft && initialData) {
+      return editedDraftRef.current?.base === initialData ? editedDraftRef.current.value : initialData;
+    }
+    return {
+      localId: initialData?.localId,
+      optionId: initialData?.optionId,
+      originalSourceType: initialData?.originalSourceType,
+      displayName, status, sourceType,
+      ...sourceDraftFields(sourceType,
+        { recipeId, recipeName, hasRecipeAssignmentIntent, recipeAssignmentToken: initialData?.recipeAssignmentToken },
+        { inventoryItemId, inventoryItemName, quantity, unit }),
+    };
+  }
+
+  function changeDraft(patch: Partial<OptionDraft>) {
+    const draft = editableDraft();
+    const value = { ...draft, ...patch, status: isCreateMode ? "ACTIVE" as const : patch.status ?? draft.status };
+    // Keep local edits if the callback observes changes without controlling the prop.
+    editedDraftRef.current = { base: initialData, value };
+    onChangeDraft?.(value);
+  }
+
   function handleDisplayNameChange(val: string) {
     setDisplayName(val);
-    if (onChangeDraft) {
-      onChangeDraft({
-        localId: initialData?.localId,
-        optionId: initialData?.optionId,
-        originalSourceType: initialData?.originalSourceType,
-        displayName: val,
-        status: isCreateMode ? "ACTIVE" : status,
-        sourceType,
-        ...sourceDraftFields(sourceType,
-          { recipeId, recipeName, hasRecipeAssignmentIntent, recipeAssignmentToken: initialData?.recipeAssignmentToken },
-          { inventoryItemId, inventoryItemName, quantity, unit }),
-      });
-    }
+    changeDraft({ displayName: val });
   }
 
   function handleStatusChange(val: OfferStatus) {
     const nextStatus = isCreateMode ? "ACTIVE" : val;
     setStatus(nextStatus);
-    if (onChangeDraft) {
-      onChangeDraft({
-        localId: initialData?.localId,
-        optionId: initialData?.optionId,
-        originalSourceType: initialData?.originalSourceType,
-        displayName,
-        status: nextStatus,
-        sourceType,
-        ...sourceDraftFields(sourceType,
-          { recipeId, recipeName, hasRecipeAssignmentIntent, recipeAssignmentToken: initialData?.recipeAssignmentToken },
-          { inventoryItemId, inventoryItemName, quantity, unit }),
-      });
-    }
+    changeDraft({ status: nextStatus });
   }
 
   function handleQuantityChange(val: string) {
     const parsed = val.trim() === "" ? undefined : Number(val);
     setQuantity(parsed);
-    if (onChangeDraft) {
-      onChangeDraft({
-        localId: initialData?.localId,
-        optionId: initialData?.optionId,
-        originalSourceType: initialData?.originalSourceType,
-        displayName,
-        status: isCreateMode ? "ACTIVE" : status,
-        sourceType,
-        ...sourceDraftFields(sourceType,
-          { recipeId, recipeName, hasRecipeAssignmentIntent, recipeAssignmentToken: initialData?.recipeAssignmentToken },
-          { inventoryItemId, inventoryItemName, quantity: parsed, unit }),
-      });
-    }
+    changeDraft({ quantity: parsed });
   }
 
   function handleSubmit(event: SyntheticEvent<HTMLFormElement>) {
     submitOptionForm(event, {
-      draft: {
-      localId: initialData?.localId,
-      optionId: initialData?.optionId,
-      originalSourceType: initialData?.originalSourceType,
-      displayName,
-      status,
-      sourceType,
-      ...sourceDraftFields(sourceType,
-        { recipeId, recipeName, hasRecipeAssignmentIntent, recipeAssignmentToken: initialData?.recipeAssignmentToken },
-        { inventoryItemId, inventoryItemName, quantity, unit }),
-      },
+      draft: editableDraft(),
       mode: isCreateMode ? "create" : "update",
       isNestedBlocked,
       hasNestedChanges,
@@ -322,6 +303,7 @@ export function OptionModal({
     quantity,
     unit,
   );
+  const fixedSource = initialData?.optionId ? initialData.originalSourceType ?? initialData.sourceType : null;
 
   return (
     <dialog
@@ -381,10 +363,11 @@ export function OptionModal({
           )}
 
           <div className="form-field">
-            <label htmlFor="option-display-name">Nombre mostrado (opcional)</label>
+            <label htmlFor="option-display-name">Nombre mostrado</label>
             <input
               id="option-display-name"
               type="text"
+              required
               value={displayName}
               onChange={(e) => handleDisplayNameChange(e.target.value)}
               placeholder="Ej. Coca-Cola o Papas a la francesa"
@@ -404,7 +387,7 @@ export function OptionModal({
           <div className="form-field">
             <span className="field-label">Origen del contenido de esta opción</span>
             <div className="source-picker-buttons">
-              <button
+              {fixedSource !== "INVENTORY_ITEM" && <button
                 ref={recipePickerBtnRef}
                 type="button"
                 className="source-btn"
@@ -414,9 +397,10 @@ export function OptionModal({
                 <span className="source-btn__desc">
                   Seleccionar una preparación de la biblioteca.
                 </span>
-              </button>
-              {onOpenInventoryPicker && (
+              </button>}
+              {onOpenInventoryPicker && fixedSource !== "RECIPE" && (
                 <button
+                  ref={fixedSource === "INVENTORY_ITEM" ? recipePickerBtnRef : undefined}
                   type="button"
                   className="source-btn"
                   onClick={onOpenInventoryPicker}
@@ -505,3 +489,4 @@ export function OptionModal({
     </dialog>
   );
 }
+

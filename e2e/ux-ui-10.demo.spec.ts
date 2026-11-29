@@ -60,7 +60,7 @@ for (const width of [390, 1024, 600, 740]) {
       }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ["open", "aria-labelledby"] });
     });
     const node = await dialog.elementHandle();
-    await page.getByLabel("Nombre mostrado (opcional)").fill("Mi opción conservada");
+    await page.getByLabel("Nombre mostrado").fill("Mi opción conservada");
     await page.getByRole("button", { name: /^Elegir receta/ }).click();
     const search = page.getByLabel("Buscar recetas", { exact: true });
     await expect(search).toBeFocused();
@@ -102,7 +102,7 @@ for (const width of [390, 1024, 600, 740]) {
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Conservar borrador y volver", exact: true }).click();
     await page.keyboard.press("Escape");
-    await expect(page.getByLabel("Nombre mostrado (opcional)")).toHaveValue("Mi opción conservada");
+    await expect(page.getByLabel("Nombre mostrado")).toHaveValue("Mi opción conservada");
     const eventLog = info.outputPath(`events-${width}.json`);
     await writeFile(eventLog, JSON.stringify(await page.evaluate(() => (window as unknown as { ux10Events: unknown[] }).ux10Events), null, 2));
     await info.attach("native-events", { path: eventLog, contentType: "application/json" });
@@ -110,7 +110,7 @@ for (const width of [390, 1024, 600, 740]) {
     expect(await node!.evaluate(el => el === document.querySelector("dialog[open]:modal"))).toBe(true);
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Seguir editando", exact: true }).click();
-    await expect(page.getByLabel("Nombre mostrado (opcional)")).toHaveValue("Mi opción conservada");
+    await expect(page.getByLabel("Nombre mostrado")).toHaveValue("Mi opción conservada");
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Descartar cambios", exact: true }).click();
     await expect(page.locator("dialog[open]:modal")).toHaveCount(0);

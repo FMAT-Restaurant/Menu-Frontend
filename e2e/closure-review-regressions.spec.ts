@@ -107,6 +107,7 @@ test("RC04: Escape cannot dismiss a nested recipe while its POST is pending", as
   await expect(option).toBeVisible();
   await expect(option.getByText("Receta asignada: Receta guardada", { exact: true })).toBeVisible();
   expect(writes).toBe(1);
+  await option.getByLabel("Nombre mostrado").fill("Receta guardada");
   await option.getByRole("button", { name: "Guardar opción", exact: true }).click();
   await expect(page.locator("dialog[open]:modal")).toHaveCount(0);
 });

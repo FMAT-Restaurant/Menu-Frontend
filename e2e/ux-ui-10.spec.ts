@@ -27,7 +27,7 @@ test(`UX10 creation HTTP ${status} preserves option and controls manual recovery
   await page.getByLabel("Nombre del grupo").fill("Principal");
   await page.getByRole("button", { name: "Guardar grupo", exact: true }).click();
   await page.getByRole("button", { name: "Agregar opción a Principal", exact: true }).click();
-  await page.getByLabel("Nombre mostrado (opcional)").fill("Etiqueta conservada");
+  await page.getByLabel("Nombre mostrado").fill("Etiqueta conservada");
   await page.getByRole("button", { name: /^Elegir receta/ }).click();
   await page.getByLabel("Buscar recetas").fill("Base");
   await page.getByRole("button", { name: "Buscar ahora", exact: true }).click();
@@ -50,7 +50,7 @@ test(`UX10 creation HTTP ${status} preserves option and controls manual recovery
   await page.screenshot({ path: rejected, fullPage: true });
   await info.attach("rejected", { path: rejected, contentType: "image/png" });
   await retry.click();
-  await expect(page.getByLabel("Nombre mostrado (opcional)")).toHaveValue("Etiqueta conservada");
+  await expect(page.getByLabel("Nombre mostrado")).toHaveValue("Etiqueta conservada");
   await expect(page.getByText("Receta asignada: Nueva UX10")).toBeVisible();
   expect(posts).toHaveLength(2);
   expect(posts[0].key).toBeTruthy();
@@ -84,7 +84,7 @@ test("UX10 pending recipe keeps one modal through repeated Escape after submit d
     await page.getByLabel("Nombre del grupo").fill("Principal");
     await page.getByRole("button", { name: "Guardar grupo", exact: true }).click();
     await page.getByRole("button", { name: "Agregar opción a Principal", exact: true }).click();
-    await page.getByLabel("Nombre mostrado (opcional)").fill("Opción pendiente");
+    await page.getByLabel("Nombre mostrado").fill("Opción pendiente");
     await page.getByRole("button", { name: /^Elegir receta/ }).click();
     await page.getByRole("button", { name: "+ Nueva receta", exact: true }).click();
     await page.getByLabel("Nombre", { exact: true }).fill("Receta pendiente");
@@ -110,7 +110,7 @@ test("UX10 pending recipe keeps one modal through repeated Escape after submit d
     await info.attach("pending-escape", { path: png, contentType: "image/png" });
     releaseResponse();
     await expect(page.getByText("Receta asignada: Receta pendiente")).toBeVisible();
-    await expect(page.getByLabel("Nombre mostrado (opcional)")).toHaveValue("Opción pendiente");
+    await expect(page.getByLabel("Nombre mostrado")).toHaveValue("Opción pendiente");
     expect(posts).toHaveLength(1);
     await page.getByRole("button", { name: "Guardar opción", exact: true }).click();
     await expect(page.locator("dialog[open]:modal")).toHaveCount(0);

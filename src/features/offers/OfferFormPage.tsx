@@ -1149,7 +1149,7 @@ function OfferFormPageContent({
       if (!prev) {
         return {
           localId: generateLocalId(),
-          displayName: recipe.name,
+          displayName: "",
           status: "ACTIVE",
           sourceType: "RECIPE",
           recipeId: recipe.id,
@@ -1164,7 +1164,7 @@ function OfferFormPageContent({
         sourceType: "RECIPE",
         recipeId: recipe.id,
         recipeName: recipe.name,
-        displayName: prev.displayName.trim() ? prev.displayName : recipe.name,
+        displayName: prev.displayName,
         hasRecipeAssignmentIntent: true,
         recipeAssignmentToken: generateLocalId(),
         inventoryItemId: undefined,
@@ -1183,11 +1183,6 @@ function OfferFormPageContent({
 
   function handleSelectInventoryItem(item: InventoryItem) {
     setCurrentOptionDraft((prev) => {
-      const prevAutoName = prev?.inventoryItemName || prev?.recipeName || "";
-      const displayName =
-        prev?.displayName.trim() && prev.displayName !== prevAutoName
-          ? prev.displayName
-          : item.name;
       return {
         localId: prev?.localId || generateLocalId(),
         optionId: prev?.optionId,
@@ -1195,7 +1190,7 @@ function OfferFormPageContent({
         ...(prev?.sourceType === "INVENTORY_ITEM" && prev.inventoryItemId === item.id && prev.isAvailable !== undefined
           ? { isAvailable: prev.isAvailable }
           : {}),
-        displayName,
+        displayName: prev?.displayName ?? "",
         status: prev?.status ?? "ACTIVE",
         sourceType: "INVENTORY_ITEM",
         recipeId: undefined,
