@@ -396,7 +396,7 @@
 :where(.menu-module[data-menu-module]) .menu-loading__description span:last-child { width: 72%; }
 :where(.menu-module[data-menu-module]) .menu-loading__chip { width: 100px; height: 24px; border-radius: 999px; }
 :where(.menu-module[data-menu-module]) .menu-loading .entry-card__meta span { width: 35%; }
-:where(.menu-module[data-menu-module]) .menu-loading__row-action { display: inline-flex; align-items: center; justify-content: center; min-height: var(--control-height); padding: 9px 12px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--canvas); font-size: 14px; font-weight: 600; line-height: 20px; white-space: nowrap; }
+:where(.menu-module[data-menu-module]) .menu-loading__row-action { display: inline-flex; align-items: center; justify-content: center; min-height: var(--control-height); padding: 8px 16px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--canvas); font-size: 14px; font-weight: 600; line-height: 20px; white-space: nowrap; }
 :where(.menu-module[data-menu-module]) .menu-loading .menu-loading__action-measure { display: inline; visibility: hidden; width: auto; height: auto; background: none; }
 :where(.menu-module[data-menu-module]) .menu-loading__hint { flex: 1; max-width: 200px; }
 :where(.menu-module[data-menu-module]) .menu-loading--offers .menu-loading__shapes { gap: 24px; }
