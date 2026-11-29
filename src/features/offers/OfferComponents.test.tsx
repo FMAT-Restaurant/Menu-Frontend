@@ -1111,7 +1111,7 @@ describe("SlotOptionItem Component", () => {
 });
 
 describe("SlotCard Component", () => {
-  test("renders empty slot card with inactive badge and triggers actions", () => {
+  test("renders empty slot card without an administrative badge and triggers actions", () => {
     const handleEdit = jest.fn();
     const handleDelete = jest.fn();
     const handleAddOption = jest.fn();
@@ -1139,7 +1139,7 @@ describe("SlotCard Component", () => {
     expect(screen.getByText("Bebidas")).toBeVisible();
     expect(screen.getByText("2 rondas de selección")).toBeVisible();
     expect(screen.getByText("Bebida")).toBeVisible();
-    expect(screen.getByText("Inactivo")).toBeVisible();
+    expect(screen.queryByText("Inactivo")).not.toBeInTheDocument();
     expect(screen.getByText(/Este grupo aún no tiene opciones/)).toBeVisible();
 
     fireEvent.click(screen.getByRole("button", { name: "Editar grupo Bebidas" }));
@@ -1152,7 +1152,7 @@ describe("SlotCard Component", () => {
     expect(handleAddOption).toHaveBeenCalled();
   });
 
-  test("renders active slot card with options and forwards option actions", () => {
+  test("renders slot card with option states and forwards option actions", () => {
     const handleEditOption = jest.fn();
     const handleDeleteOption = jest.fn();
     const handleToggleOptionStatus = jest.fn();
@@ -1185,7 +1185,8 @@ describe("SlotCard Component", () => {
     );
 
     expect(screen.getByText("1 ronda de selección")).toBeVisible();
-    expect(screen.getByText("Activo")).toBeVisible();
+    expect(screen.queryByText("Activo")).not.toBeInTheDocument();
+    expect(screen.getByText("Activa")).toBeVisible();
 
     fireEvent.click(screen.getByRole("button", { name: "Editar opción Tacos" }));
     expect(handleEditOption).toHaveBeenCalledWith(0);
@@ -1348,3 +1349,4 @@ describe("CompositionEditor Component", () => {
     expect(handleMoveOption).toHaveBeenCalledWith(0, 1, 0);
   });
 });
+

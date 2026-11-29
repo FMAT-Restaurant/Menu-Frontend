@@ -140,6 +140,40 @@ async function chooseValidImage() {
   return file;
 }
 
+test.each(["format", "size", "dimensions", "unreadable"].flatMap(reason =>
+  [false, true].map(selected => ({ reason, selected }))))(
+  "FE-08 preserves the previous entry image when rejecting $reason (selected=$selected)",
+  async ({ reason, selected }) => {
+    const api = repository();
+    api.getEntry.mockResolvedValue({ ...entry,
+      image: { id: "img-current", url: "https://example.com/entry.png" } });
+    renderPage(api, "/entries/entry-1/edit");
+    await screen.findByDisplayValue(entry.brandName);
+    if (selected) await chooseValidImage();
+    const preview = screen.getByRole("img", { name: "Vista previa de la imagen de la entrada" });
+    const source = preview.getAttribute("src");
+    const invalid = new File(["bad"], "rechazada.png", { type: reason === "format" ? "image/gif" : "image/png" });
+    if (reason === "size") Object.defineProperty(invalid, "size", { value: 10 * 1024 * 1024 + 1 });
+    if (reason === "dimensions") {
+      Object.defineProperty(globalThis, "createImageBitmap", { configurable: true,
+        value: jest.fn().mockResolvedValue({ width: 4097, height: 600, close: jest.fn() }) });
+    }
+    if (reason === "unreadable") {
+      Object.defineProperty(globalThis, "createImageBitmap", { configurable: true,
+        value: jest.fn().mockRejectedValue(new Error("decode failed")) });
+    }
+    fireEvent.change(screen.getByLabelText("Archivo de imagen"), { target: { files: [invalid] } });
+    await waitFor(() => expect(document.getElementById("entry-image-error")).not.toBeEmptyDOMElement());
+    expect(screen.queryByText(invalid.name)).not.toBeInTheDocument();
+    if (selected) expect(screen.getByText("hamburguesa.png")).toBeVisible();
+    else expect(screen.getByText("Si no seleccionas otra imagen, se conservará la actual.")).toBeVisible();
+    expect(screen.getByRole("img", { name: "Vista previa de la imagen de la entrada" })).toHaveAttribute("src", source);
+    expect(screen.getByLabelText("Archivo de imagen")).toHaveValue("");
+    expect(api.uploadEntryImage).not.toHaveBeenCalled();
+    expect(api.updateEntry).not.toHaveBeenCalled();
+  },
+);
+
 test("creates an entry inactive with one image and multiple optional categories", async () => {
   const api = repository();
   renderPage(api);
@@ -1174,3 +1208,4 @@ test("allows image selection only when image write permission is granted", async
   renderPage(api, "/entries/new", undefined, undefined, undefined, ["menu:entries:write", "menu:images:write"]);
   expect(await screen.findByLabelText("Archivo de imagen")).toBeEnabled();
 });
+

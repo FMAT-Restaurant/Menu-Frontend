@@ -304,6 +304,44 @@ afterEach(() => {
 });
 
 describe("OfferFormPage (V4)", () => {
+  test.each(["format", "size", "dimensions", "unreadable"].flatMap(reason =>
+    [false, true].map(selected => ({ reason, selected }))))(
+    "FE-08 preserves the previous offer image when rejecting $reason (selected=$selected)",
+    async ({ reason, selected }) => {
+      const repository = createMockRepository();
+      renderComponent(repository, "/entries/entry-1/offers/offer-1/edit");
+      await waitForOfferFormLoaded();
+      const input = document.getElementById("offer-image-input") as HTMLInputElement;
+      if (selected) {
+        const valid = new File(["valid"], "aceptada.png", { type: "image/png" });
+        fireEvent.change(input, { target: { files: [valid] } });
+        await waitFor(() => expect(screen.getByRole("img", { name: "Vista previa de la oferta" })).toHaveAttribute("src", "mock-blob-url"));
+      }
+      await waitFor(() => expect(input).toBeEnabled());
+      const invalid = new File(["bad"], "rechazada.png", { type: reason === "format" ? "image/gif" : "image/png" });
+      if (reason === "size") Object.defineProperty(invalid, "size", { value: 10 * 1024 * 1024 + 1 });
+      if (reason === "dimensions") {
+        Object.defineProperty(globalThis, "createImageBitmap", { configurable: true,
+          value: jest.fn().mockResolvedValue({ width: 600, height: 4097, close: jest.fn() }) });
+      }
+      if (reason === "unreadable") {
+        Object.defineProperty(globalThis, "createImageBitmap", { configurable: true,
+          value: jest.fn().mockRejectedValue(new Error("decode failed")) });
+      }
+      if (reason === "dimensions") {
+        fireEvent.drop(screen.getByRole("button", { name: "Seleccionar o arrastrar imagen de la oferta" }),
+          { dataTransfer: { files: [invalid] } });
+      } else fireEvent.change(input, { target: { files: [invalid] } });
+      await waitFor(() => expect(document.getElementById("offer-image-error")).not.toBeEmptyDOMElement());
+      expect(screen.getByRole("img", { name: "Vista previa de la oferta" })).toHaveAttribute("src",
+        selected ? "mock-blob-url" : mockOffer.image!.url);
+      expect(screen.queryByText(invalid.name)).not.toBeInTheDocument();
+      expect(input).toHaveValue("");
+      expect(repository.uploadImage).not.toHaveBeenCalled();
+      expect(repository.updateOffer).not.toHaveBeenCalled();
+    },
+  );
+
   test("issue 80 focuses and identifies invalid commercial fields on every save attempt", async () => {
     const repository = createMockRepository();
     renderComponent(repository);
@@ -533,7 +571,7 @@ describe("OfferFormPage (V4)", () => {
     expect(screen.getByRole("heading", { name: "Acompañamiento", level: 3 })).toBeVisible();
     expect(screen.getByText("2 rondas de selección")).toBeVisible();
     expect(screen.getByText("Plato fuerte")).toBeVisible();
-    expect(screen.getByText("Inactivo")).toBeVisible(); // Slot with 0 options is Inactivo
+    expect(screen.queryByText("Inactivo")).not.toBeInTheDocument();
   });
 
   test("edits and deletes a slot", async () => {
@@ -613,12 +651,13 @@ describe("OfferFormPage (V4)", () => {
     expect(screen.getByText("Receta")).toBeVisible();
     expect(screen.getByRole("button", { name: "Cambiar estado de Hamburguesa Especial" })).toHaveTextContent("Desactivar");
 
-    // Slot derived status is now Activo!
+    // Only options expose their administrative status.
     const slotCard = screen.getByTestId("slot-card-0");
-    expect(within(slotCard).getByText("Activo")).toBeVisible();
+    expect(within(slotCard).queryByText("Activo")).not.toBeInTheDocument();
+    expect(within(slotCard).getByText("Activa")).toBeVisible();
   });
 
-  test("toggling option status updates slot derived status and offer activation capacity", async () => {
+  test("toggling option status keeps group badges absent and updates offer activation capacity", async () => {
     const repository = createMockRepository();
     renderComponent(repository, "/entries/entry-1/offers/offer-1/edit");
     await waitForOfferFormLoaded();
@@ -627,17 +666,18 @@ describe("OfferFormPage (V4)", () => {
     expect(await screen.findByDisplayValue("Individual")).toBeVisible();
     expect(screen.getByDisplayValue("150")).toBeVisible();
 
-    // Existing slot has active option -> slot is Activo
+    // The existing option is active; the group has no administrative badge.
     const slotCard = screen.getByTestId("slot-card-0");
-    expect(within(slotCard).getByText("Activo")).toBeVisible();
+    expect(within(slotCard).queryByText("Activo")).not.toBeInTheDocument();
+    expect(within(slotCard).getByText("Activa")).toBeVisible();
 
     // Toggle option status to Inactiva
     const toggleBtn = screen.getByRole("button", { name: "Cambiar estado de Hamburguesa Doble" });
     fireEvent.click(toggleBtn);
     expect(toggleBtn).toHaveTextContent("Activar");
 
-    // Slot is now Inactivo
-    expect(within(slotCard).getByText("Inactivo")).toBeVisible();
+    expect(within(slotCard).queryByText("Inactivo")).not.toBeInTheDocument();
+    expect(within(slotCard).getByText("Inactiva")).toBeVisible();
 
     // Warning appears in commercial info explaining auto-inactivation
     expect(
@@ -2242,3 +2282,4 @@ describe("OfferFormPage (V4)", () => {
     expect(within(slotCard).getByText("3 pza")).toBeVisible();
   });
 });
+

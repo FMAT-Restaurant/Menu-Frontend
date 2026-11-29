@@ -73,13 +73,6 @@ export function SlotCard({
                 {courseLabels[slot.course] || slot.course}
               </span>
             )}
-            <span
-              className={`slot-card__badge ${
-                isSlotActive ? "slot-card__badge--active" : "slot-card__badge--inactive"
-              }`}
-            >
-              {isSlotActive ? "Activo" : "Inactivo"}
-            </span>
           </div>
         </div>
 
@@ -169,3 +162,4 @@ export function SlotCard({
     </article>
   );
 }
+

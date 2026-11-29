@@ -85,17 +85,17 @@ function validateDraft(
   if (!draft.description.trim()) {
     violations.push({ field: "description", message: "Indica una descripción para la entrada." });
   }
-  if (!editing && !file) {
-    violations.push({
-      field: "image",
-      message: "Selecciona una imagen de referencia para la nueva entrada.",
-    });
-  } else if (imageError) {
-    violations.push({ field: "image", message: imageError });
-  } else if (imagePending) {
+  if (imagePending) {
     violations.push({
       field: "image",
       message: "Espera a que termine la validación de la imagen.",
+    });
+  } else if (imageError) {
+    violations.push({ field: "image", message: imageError });
+  } else if (!editing && !file) {
+    violations.push({
+      field: "image",
+      message: "Selecciona una imagen de referencia para la nueva entrada.",
     });
   }
   return violations.length > 0 ? localValidationFailure(violations) : null;
@@ -391,26 +391,27 @@ export function useEntryForm(
   async function selectImage(selected: File) {
     if (saving.current) return;
     const run = ++validationRun.current;
-    uploaded.current = null;
-    uploadIdempotencyKeyRef.current = null;
-    setFile(selected);
     setImageError("");
     clearField("image");
-
-    if (!entryId) {
-      const controller = getOrInitController(selected);
-      const current = controller.getRecord()?.editableDraft;
-      void controller.updateEditableDraft({ ...(current ?? draft), imageFile: selected });
-    }
 
     validationPending.current = true;
     setImageValidating(true);
     try {
       await validateEntryImage(selected);
-      if (mounted.current && validationRun.current === run) clearField("image");
+      if (mounted.current && validationRun.current === run) {
+        uploaded.current = null;
+        uploadIdempotencyKeyRef.current = null;
+        fileRef.current = selected;
+        setFile(selected);
+        clearField("image");
+        if (!entryId) {
+          const controller = getOrInitController(selected);
+          const current = controller.getRecord()?.editableDraft;
+          void controller.updateEditableDraft({ ...(current ?? draft), imageFile: selected });
+        }
+      }
     } catch (error: unknown) {
       if (mounted.current && validationRun.current === run) {
-        setFile(null);
         setImageError(entryFailure(error).message);
       }
     } finally {
@@ -715,3 +716,4 @@ export function useEntryForm(
     versionReady: !entryId || isStrongEntryVersion(resources.entry?.etag),
   };
 }
+
