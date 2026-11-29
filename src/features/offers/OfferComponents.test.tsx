@@ -37,6 +37,29 @@ test("FE-07 typing immediately after assignment preserves the selected source be
   expect(save).toHaveBeenCalledWith(expect.objectContaining({ sourceType: "RECIPE", recipeId: "recipe-1", displayName: "Etiqueta propia" }));
 });
 
+test("FE-07 saving immediately after recipe reassignment keeps the new recipe and assignment intent", () => {
+  const save = jest.fn();
+  function AssignmentHarness() {
+    const [draft, setDraft] = useState<OptionDraft>({ optionId: "option-1", originalSourceType: "RECIPE",
+      sourceType: "RECIPE", recipeId: "old", displayName: "Etiqueta", status: "ACTIVE" });
+    const [assigned, setAssigned] = useState(false);
+    useLayoutEffect(() => {
+      if (assigned) fireEvent.submit(screen.getByRole("button", { name: "Guardar opción" }).closest("form")!);
+    }, [assigned]);
+    return <>
+      <button onClick={() => {
+        setDraft(previous => ({ ...previous, recipeId: "new", hasRecipeAssignmentIntent: true, recipeAssignmentToken: "assignment" }));
+        setAssigned(true);
+      }}>Reasignar receta</button>
+      <OptionModal isOpen slotName="Principal" initialData={draft} onChangeDraft={setDraft}
+        onSave={save} onClose={jest.fn()} onOpenRecipePicker={jest.fn()} />
+    </>;
+  }
+  render(<AssignmentHarness />);
+  fireEvent.click(screen.getByRole("button", { name: "Reasignar receta" }));
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({ recipeId: "new", hasRecipeAssignmentIntent: true, recipeAssignmentToken: "assignment" }));
+});
+
 describe("OfferCard Component", () => {
   const baseOffer: MenuOffer = {
     id: "offer-1",

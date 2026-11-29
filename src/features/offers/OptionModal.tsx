@@ -178,6 +178,7 @@ export function OptionModal({
   const [validationError, setValidationError] = useState("");
   const [confirmClose, setConfirmClose] = useState(false);
   const [pendingSave, setPendingSave] = useState<ValidatedOptionDraft | null>(null);
+  const editedDraftRef = useRef<{ base: OptionDraft | null; value: OptionDraft } | null>(null);
   const openingDraftRef = useRef(draftSnapshot(initialData));
   const confirmRef = useRef<HTMLButtonElement>(null);
   const confirmationTriggerRef = useRef<HTMLElement | null>(null);
@@ -209,6 +210,7 @@ export function OptionModal({
 
   useEffect(() => {
     const initialState = getInitialOptionState(initialData, isCreateMode);
+    editedDraftRef.current = null;
     setDisplayName(initialState.displayName);
     setStatus(initialState.status);
     setSourceType(initialState.sourceType);
@@ -234,16 +236,29 @@ export function OptionModal({
 
   if (!isOpen) return null;
 
-  function changeDraft(patch: Partial<OptionDraft>) {
+  function editableDraft(): OptionDraft {
     // A picker can update the parent before the local initialization effect runs.
-    // Preserve that selected source when an input changes in the same frame.
-    const draft = initialData ?? {
+    // Read the controlled draft for both field edits and immediate submission.
+    if (onChangeDraft && initialData) {
+      return editedDraftRef.current?.base === initialData ? editedDraftRef.current.value : initialData;
+    }
+    return {
+      localId: initialData?.localId,
+      optionId: initialData?.optionId,
+      originalSourceType: initialData?.originalSourceType,
       displayName, status, sourceType,
       ...sourceDraftFields(sourceType,
-        { recipeId, recipeName, hasRecipeAssignmentIntent },
+        { recipeId, recipeName, hasRecipeAssignmentIntent, recipeAssignmentToken: initialData?.recipeAssignmentToken },
         { inventoryItemId, inventoryItemName, quantity, unit }),
     };
-    onChangeDraft?.({ ...draft, ...patch, status: isCreateMode ? "ACTIVE" : patch.status ?? draft.status });
+  }
+
+  function changeDraft(patch: Partial<OptionDraft>) {
+    const draft = editableDraft();
+    const value = { ...draft, ...patch, status: isCreateMode ? "ACTIVE" as const : patch.status ?? draft.status };
+    // Keep local edits if the callback observes changes without controlling the prop.
+    editedDraftRef.current = { base: initialData, value };
+    onChangeDraft?.(value);
   }
 
   function handleDisplayNameChange(val: string) {
@@ -265,17 +280,7 @@ export function OptionModal({
 
   function handleSubmit(event: SyntheticEvent<HTMLFormElement>) {
     submitOptionForm(event, {
-      draft: {
-      localId: initialData?.localId,
-      optionId: initialData?.optionId,
-      originalSourceType: initialData?.originalSourceType,
-      displayName,
-      status,
-      sourceType,
-      ...sourceDraftFields(sourceType,
-        { recipeId, recipeName, hasRecipeAssignmentIntent, recipeAssignmentToken: initialData?.recipeAssignmentToken },
-        { inventoryItemId, inventoryItemName, quantity, unit }),
-      },
+      draft: editableDraft(),
       mode: isCreateMode ? "create" : "update",
       isNestedBlocked,
       hasNestedChanges,
