@@ -234,57 +234,33 @@ export function OptionModal({
 
   if (!isOpen) return null;
 
+  function changeDraft(patch: Partial<OptionDraft>) {
+    // A picker can update the parent before the local initialization effect runs.
+    // Preserve that selected source when an input changes in the same frame.
+    const draft = initialData ?? {
+      displayName, status, sourceType,
+      ...sourceDraftFields(sourceType,
+        { recipeId, recipeName, hasRecipeAssignmentIntent },
+        { inventoryItemId, inventoryItemName, quantity, unit }),
+    };
+    onChangeDraft?.({ ...draft, ...patch, status: isCreateMode ? "ACTIVE" : patch.status ?? draft.status });
+  }
+
   function handleDisplayNameChange(val: string) {
     setDisplayName(val);
-    if (onChangeDraft) {
-      onChangeDraft({
-        localId: initialData?.localId,
-        optionId: initialData?.optionId,
-        originalSourceType: initialData?.originalSourceType,
-        displayName: val,
-        status: isCreateMode ? "ACTIVE" : status,
-        sourceType,
-        ...sourceDraftFields(sourceType,
-          { recipeId, recipeName, hasRecipeAssignmentIntent, recipeAssignmentToken: initialData?.recipeAssignmentToken },
-          { inventoryItemId, inventoryItemName, quantity, unit }),
-      });
-    }
+    changeDraft({ displayName: val });
   }
 
   function handleStatusChange(val: OfferStatus) {
     const nextStatus = isCreateMode ? "ACTIVE" : val;
     setStatus(nextStatus);
-    if (onChangeDraft) {
-      onChangeDraft({
-        localId: initialData?.localId,
-        optionId: initialData?.optionId,
-        originalSourceType: initialData?.originalSourceType,
-        displayName,
-        status: nextStatus,
-        sourceType,
-        ...sourceDraftFields(sourceType,
-          { recipeId, recipeName, hasRecipeAssignmentIntent, recipeAssignmentToken: initialData?.recipeAssignmentToken },
-          { inventoryItemId, inventoryItemName, quantity, unit }),
-      });
-    }
+    changeDraft({ status: nextStatus });
   }
 
   function handleQuantityChange(val: string) {
     const parsed = val.trim() === "" ? undefined : Number(val);
     setQuantity(parsed);
-    if (onChangeDraft) {
-      onChangeDraft({
-        localId: initialData?.localId,
-        optionId: initialData?.optionId,
-        originalSourceType: initialData?.originalSourceType,
-        displayName,
-        status: isCreateMode ? "ACTIVE" : status,
-        sourceType,
-        ...sourceDraftFields(sourceType,
-          { recipeId, recipeName, hasRecipeAssignmentIntent, recipeAssignmentToken: initialData?.recipeAssignmentToken },
-          { inventoryItemId, inventoryItemName, quantity: parsed, unit }),
-      });
-    }
+    changeDraft({ quantity: parsed });
   }
 
   function handleSubmit(event: SyntheticEvent<HTMLFormElement>) {
@@ -508,3 +484,4 @@ export function OptionModal({
     </dialog>
   );
 }
+
