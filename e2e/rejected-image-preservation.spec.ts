@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64");
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=", "base64");
 
 for (const form of ["entry", "offer"] as const) {
   test(`FE-08 ${form} retains server and accepted images when a replacement is rejected`, async ({ page }) => {
