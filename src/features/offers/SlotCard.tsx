@@ -77,13 +77,6 @@ export function SlotCard({
                 {courseLabels[slot.course] || slot.course}
               </span>
             )}
-            <span
-              className={`slot-card__badge ${
-                isSlotActive ? "slot-card__badge--active" : "slot-card__badge--inactive"
-              }`}
-            >
-              {isSlotActive ? "Activo" : "Inactivo"}
-            </span>
             {slotAvailable !== undefined && (
               <span className={`availability-pill ${slotAvailable ? "availability-pill--available" : "availability-pill--unavailable"}`}>
                 {slotAvailable ? "Disponible" : "No disponible"}
@@ -183,3 +176,4 @@ export function SlotCard({
     </article>
   );
 }
+

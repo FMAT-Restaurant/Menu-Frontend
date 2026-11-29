@@ -989,17 +989,18 @@ function OfferFormPageContent({
     if (isSubmittingRef.current) return;
     const currentRun = imageValidationId.current + 1;
     imageValidationId.current = currentRun;
-    setSelectedFile(file);
     setImageError("");
     setImageValidating(true);
-    selectedFileRef.current = file;
     // This file belongs to the editable draft; an uncertain request keeps its sealed image.
     try {
       await validateOfferImage(file);
+      if (mountedRef.current && imageValidationId.current === currentRun) {
+        selectedFileRef.current = file;
+        setSelectedFile(file);
+      }
     } catch (err) {
       if (imageValidationId.current === currentRun) {
         setImageError(err instanceof Error ? err.message : "Error al validar la imagen.");
-        setSelectedFile(null);
       }
     } finally {
       if (imageValidationId.current === currentRun) {
@@ -1015,6 +1016,7 @@ function OfferFormPageContent({
       return;
     }
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (file) {
       void processSelectedImage(file);
     }
@@ -1698,3 +1700,4 @@ export function OfferFormPage(props: Readonly<OfferFormPageProps>) {
   const canWrite = usePermission("menu:offers:write");
   return canWrite ? <OfferFormPageContent {...props} /> : <AccessDeniedPage />;
 }
+

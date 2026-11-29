@@ -135,10 +135,14 @@ test("UX09 existing inventory option remains editable and image replacement work
     const buffer = Buffer.from(await page.evaluate(() => { const c = document.createElement("canvas"); c.width = 40; c.height = 30; c.getContext("2d")!.fillRect(0, 0, 40, 30); return c.toDataURL("image/png").split(",")[1]; }), "base64");
     await keyboardChooser.setFiles({ name: "keyboard.png", mimeType: "image/png", buffer });
     await expect(page.getByRole("img", { name: "Vista previa de la oferta", exact: true })).toHaveAttribute("src", /^blob:/);
+    const keyboardPreview = await page.getByRole("img", { name: "Vista previa de la oferta", exact: true }).getAttribute("src");
     const [touchChooser] = await Promise.all([page.waitForEvent("filechooser"), imageControl.tap()]);
     await touchChooser.setFiles({ name: "touch.png", mimeType: "image/png", buffer });
-    const details = await page.locator("#offer-image-input").evaluate(el => ({ file: (el as HTMLInputElement).files?.[0]?.name, accept: (el as HTMLInputElement).accept }));
-    expect(details.file).toBe("touch.png");
+    const preview = page.getByRole("img", { name: "Vista previa de la oferta", exact: true });
+    await expect(preview).toHaveAttribute("src", /^blob:/);
+    await expect(preview).not.toHaveAttribute("src", keyboardPreview!);
+    const details = await page.locator("#offer-image-input").evaluate(el => ({ fileCount: (el as HTMLInputElement).files?.length, accept: (el as HTMLInputElement).accept }));
+    expect(details.fileCount).toBe(0);
     await evidence(page, info, "image", { ...details, changeVisible: await imageControl.getByText("Cambiar imagen", { exact: true }).isVisible(), option: "Agua mineral en vaso" });
     check();
   } finally { await context.close(); }
@@ -175,3 +179,4 @@ test("UX09 cards reject clearing the tag, keep independent state, deletion restr
   await expect(page).toHaveURL(url => url.pathname + url.search === returnTo);
   check();
 });
+
