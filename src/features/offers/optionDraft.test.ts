@@ -6,6 +6,17 @@ const inventory: OptionDraft = { sourceType: "INVENTORY_ITEM", displayName: "Ref
   inventoryItemId: "opaque-soda", quantity: 2, unit: "lata" };
 
 describe("option request validation (RV14 / D01)", () => {
+  test.each(["", "   "])("FE-07 rejects a blank display name %j even when source names exist", displayName => {
+    for (const draft of [{ ...recipe, recipeName: "Receta" }, { ...inventory, inventoryItemName: "Artículo" }]) {
+      expect(() => optionRequest({ ...draft, displayName }, "create")).toThrow("nombre mostrado");
+      expect(() => optionRequest({ ...draft, displayName, optionId: "existing" }, "update")).toThrow("nombre mostrado");
+    }
+  });
+
+  test("FE-07 rejects both source changes for persisted options", () => {
+    expect(() => optionRequest({ ...recipe, optionId: "existing", originalSourceType: "INVENTORY_ITEM" }, "update")).toThrow("tipo de contenido");
+    expect(() => optionRequest({ ...inventory, optionId: "existing", originalSourceType: "RECIPE" }, "update")).toThrow("tipo de contenido");
+  });
   test("new recipe PATCH has complete fields, POST omits status and internal metadata", () => {
     expect(optionRequest(recipe, "update")).toEqual({ sourceType: "RECIPE", displayName: "Plato", status: "ACTIVE", recipeId: "recipe-1" });
     expect(JSON.parse(JSON.stringify(optionRequest(recipe, "create")))).toEqual({ sourceType: "RECIPE", displayName: "Plato", recipeId: "recipe-1" });
@@ -16,10 +27,10 @@ describe("option request validation (RV14 / D01)", () => {
     expect(optionRequest({ ...existing, hasRecipeAssignmentIntent: true }, "update")).toMatchObject({ optionId: "option-1", recipeId: "recipe-1" });
     expect(optionRequest({ ...existing, recipeId: undefined }, "update")).not.toHaveProperty("recipeId");
   });
-  test("switching an existing inventory option to recipe requires and sends the new source", () => {
+  test("switching an existing inventory option to recipe is rejected even with a valid recipe", () => {
     const changed = { ...recipe, optionId: "option-1", originalSourceType: "INVENTORY_ITEM" as const, hasRecipeAssignmentIntent: false };
-    expect(optionRequest(changed, "update")).toMatchObject({ optionId: "option-1", recipeId: "recipe-1" });
-    expect(() => optionRequest({ ...changed, recipeId: undefined }, "update")).toThrow("Debes elegir una receta");
+    expect(() => optionRequest(changed, "update")).toThrow("tipo de contenido");
+    expect(() => optionRequest({ ...changed, recipeId: undefined }, "update")).toThrow("tipo de contenido");
   });
   test("inventory tuple is preserved verbatim and no quantity/unit are invented", () => {
     expect(optionRequest(inventory, "update")).toEqual(inventory);
@@ -48,11 +59,11 @@ describe("option request validation (RV14 / D01)", () => {
     expect(() => optionRequest(restored, "update")).not.toThrow();
     expect(() => optionRequest(restored, "create")).toThrow();
   });
-  test("existing inventory omissions are preserved, but a change from recipe requires the whole tuple", () => {
+  test("existing inventory omissions are preserved, but a change from recipe is always rejected", () => {
     const existing: OptionDraft = { optionId: "existing", sourceType: "INVENTORY_ITEM", displayName: "Local", status: "ACTIVE" };
     expect(optionRequest(existing, "update")).toEqual({ optionId: "existing", sourceType: "INVENTORY_ITEM", displayName: "Local", status: "ACTIVE" });
     expect(() => optionRequest({ ...existing, originalSourceType: "RECIPE" }, "update")).toThrow();
-    expect(optionRequest({ ...existing, ...inventory, originalSourceType: "RECIPE" }, "update")).toMatchObject({ optionId: "existing", inventoryItemId: "opaque-soda", quantity: 2, unit: "lata" });
+    expect(() => optionRequest({ ...existing, ...inventory, originalSourceType: "RECIPE" }, "update")).toThrow("tipo de contenido");
     expect(() => optionRequest({ ...existing, quantity: NaN }, "update")).toThrow();
     expect(() => optionRequest({ ...existing, unit: " " }, "update")).toThrow();
   });

@@ -180,7 +180,7 @@ test.describe("T16 Layout, Dimensions, and Accessibility Audit", () => {
     expect(optionDialogBox!.height).toBeLessThanOrEqual(320 * 0.9 + 1);
 
     // Verify fields can be scrolled to and focused
-    const optionNameInput = page.getByLabel("Nombre mostrado (opcional)");
+    const optionNameInput = page.getByLabel("Nombre mostrado");
     await expect(optionNameInput).toBeVisible();
     await optionNameInput.fill("Papas Fritas");
 

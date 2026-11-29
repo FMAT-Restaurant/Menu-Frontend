@@ -304,6 +304,38 @@ afterEach(() => {
 });
 
 describe("OfferFormPage (V4)", () => {
+  test("FE-07 preserves an existing recipe source and requires an explicitly entered name", async () => {
+    const repository = createMockRepository();
+    renderComponent(repository, "/entries/entry-1/offers/offer-1/edit");
+    await waitForOfferFormLoaded();
+    fireEvent.click(screen.getByRole("button", { name: "Editar opción Hamburguesa Doble" }));
+    expect(screen.queryByRole("button", { name: /Elegir artículo de inventario/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Elegir receta/ })).toBeEnabled();
+    const name = screen.getByLabelText("Nombre mostrado");
+    expect(name).toBeRequired();
+    fireEvent.change(name, { target: { value: "   " } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar opción" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("nombre mostrado");
+    expect(repository.updateOffer).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toBeVisible();
+  });
+
+  test("FE-07 selecting a recipe never fills an empty display name", async () => {
+    const repository = createMockRepository();
+    renderComponent(repository);
+    await waitForOfferFormLoaded();
+    fireEvent.click(screen.getByRole("button", { name: "Agregar grupo" }));
+    fireEvent.change(screen.getByLabelText("Nombre del grupo"), { target: { value: "Principal" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar grupo" }));
+    fireEvent.click(screen.getByRole("button", { name: "Agregar opción a Principal" }));
+    fireEvent.click(screen.getByRole("button", { name: /Elegir receta/ }));
+    await screen.findByRole("heading", { name: "Receta Hamburguesa", level: 3 });
+    fireEvent.click(screen.getByRole("button", { name: "Asignar" }));
+    expect(screen.getByLabelText("Nombre mostrado")).toHaveValue("");
+    fireEvent.click(screen.getByRole("button", { name: "Guardar opción" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("nombre mostrado");
+    expect(repository.createOffer).not.toHaveBeenCalled();
+  });
   test("issue 80 focuses and identifies invalid commercial fields on every save attempt", async () => {
     const repository = createMockRepository();
     renderComponent(repository);
@@ -716,6 +748,7 @@ describe("OfferFormPage (V4)", () => {
     fireEvent.click(screen.getByRole("button", { name: /Elegir receta/ }));
     const recipeArticle = await screen.findByRole("article", { name: "Receta Hamburguesa" });
     fireEvent.click(within(recipeArticle).getByRole("button", { name: "Asignar" }));
+    fireEvent.change(screen.getByLabelText("Nombre mostrado"), { target: { value: "Receta Hamburguesa" } });
     fireEvent.click(screen.getByRole("button", { name: "Guardar opción" }));
 
     // Save offer
@@ -1023,6 +1056,7 @@ describe("OfferFormPage (V4)", () => {
     fireEvent.click(screen.getByRole("button", { name: /Elegir receta/ }));
     const recipeArticle = await screen.findByRole("article", { name: "Receta Hamburguesa" });
     fireEvent.click(within(recipeArticle).getByRole("button", { name: "Asignar" }));
+    fireEvent.change(screen.getByLabelText("Nombre mostrado"), { target: { value: "Receta Hamburguesa" } });
     fireEvent.click(screen.getByRole("button", { name: "Guardar opción" }));
 
     // Now test concurrent submits: slow createOffer that answers with the submitted composition
@@ -1073,6 +1107,7 @@ describe("OfferFormPage (V4)", () => {
     fireEvent.click(screen.getByRole("button", { name: /Elegir receta/ }));
     const recipeArticle = await screen.findByRole("article", { name: "Receta Hamburguesa" });
     fireEvent.click(within(recipeArticle).getByRole("button", { name: "Asignar" }));
+    fireEvent.change(screen.getByLabelText("Nombre mostrado"), { target: { value: "Receta Hamburguesa" } });
     fireEvent.click(screen.getByRole("button", { name: "Guardar opción" }));
 
     // Submit
@@ -1135,6 +1170,7 @@ describe("OfferFormPage (V4)", () => {
     fireEvent.click(screen.getByRole("button", { name: /Elegir receta/ }));
     const recipeArticle = await screen.findByRole("article", { name: "Receta Hamburguesa" });
     fireEvent.click(within(recipeArticle).getByRole("button", { name: "Asignar" }));
+    fireEvent.change(screen.getByLabelText("Nombre mostrado"), { target: { value: "Receta Hamburguesa" } });
     fireEvent.click(screen.getByRole("button", { name: "Guardar opción" }));
 
     // Submit
@@ -1351,6 +1387,11 @@ describe("OfferFormPage (V4)", () => {
     const saveButton = await screen.findByRole("button", { name: "Guardar oferta" });
     expect(screen.getByText("Refresco 500ml")).toBeVisible();
 
+    fireEvent.click(screen.getByRole("button", { name: "Editar opción Refresco 500ml" }));
+    expect(screen.queryByRole("button", { name: /Elegir receta/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Elegir artículo de inventario/ })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Guardar opción" }));
+
     fireEvent.click(saveButton);
 
     await waitFor(() => {
@@ -1510,7 +1551,7 @@ describe("OfferFormPage (V4)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Agregar opción a Plato principal" }));
 
     // Type a custom display name in OptionModal
-    const nameInput = screen.getByLabelText("Nombre mostrado (opcional)");
+    const nameInput = screen.getByLabelText("Nombre mostrado");
     fireEvent.change(nameInput, { target: { value: "Mi Opción Personalizada" } });
     expect(nameInput).toHaveValue("Mi Opción Personalizada");
 
@@ -1524,7 +1565,7 @@ describe("OfferFormPage (V4)", () => {
     expect(screen.queryByRole("dialog", { name: /Elegir receta ·/ })).not.toBeInTheDocument();
 
     // The display name must remain preserved in OptionModal
-    expect(screen.getByLabelText("Nombre mostrado (opcional)")).toHaveValue("Mi Opción Personalizada");
+    expect(screen.getByLabelText("Nombre mostrado")).toHaveValue("Mi Opción Personalizada");
   });
 
   test("assigns chosen recipe while preserving previously typed display name", async () => {
@@ -1536,7 +1577,7 @@ describe("OfferFormPage (V4)", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Agregar opción a Plato principal" }));
 
-    const nameInput = screen.getByLabelText("Nombre mostrado (opcional)");
+    const nameInput = screen.getByLabelText("Nombre mostrado");
     fireEvent.change(nameInput, { target: { value: "Etiqueta Especial" } });
 
     // Open recipe picker
@@ -1548,7 +1589,7 @@ describe("OfferFormPage (V4)", () => {
 
     // Recipe dialog closes and option modal has the recipe assigned, keeping the custom name
     expect(screen.queryByRole("dialog", { name: /Elegir receta ·/ })).not.toBeInTheDocument();
-    expect(screen.getByLabelText("Nombre mostrado (opcional)")).toHaveValue("Etiqueta Especial");
+    expect(screen.getByLabelText("Nombre mostrado")).toHaveValue("Etiqueta Especial");
     expect(screen.getByText("Receta asignada: Receta Hamburguesa")).toBeVisible();
   });
 
@@ -1918,7 +1959,7 @@ describe("OfferFormPage (V4)", () => {
 
     // Step A: Edit display name of existing option without selecting recipe
     fireEvent.click(screen.getByRole("button", { name: "Editar opción Hamburguesa Doble" }));
-    const nameInput = screen.getByLabelText("Nombre mostrado (opcional)");
+    const nameInput = screen.getByLabelText("Nombre mostrado");
     fireEvent.change(nameInput, { target: { value: "Hamburguesa Doble Renombrada" } });
     fireEvent.click(screen.getByRole("button", { name: "Guardar opción" }));
 
@@ -2014,6 +2055,7 @@ describe("OfferFormPage (V4)", () => {
     fireEvent.click(screen.getByRole("button", { name: /Elegir receta/ }));
     await screen.findByRole("heading", { name: "Receta Hamburguesa", level: 3 });
     fireEvent.click(screen.getByRole("button", { name: "Asignar" }));
+    fireEvent.change(screen.getByLabelText("Nombre mostrado"), { target: { value: "Receta Hamburguesa" } });
     fireEvent.click(screen.getByRole("button", { name: "Guardar opción" }));
 
     // Submit offer create
@@ -2053,7 +2095,7 @@ describe("OfferFormPage (V4)", () => {
     fireEvent.click(addOptBtn);
 
     // Type custom display name
-    const nameInput = screen.getByLabelText("Nombre mostrado (opcional)");
+    const nameInput = screen.getByLabelText("Nombre mostrado");
     fireEvent.change(nameInput, { target: { value: "Mi Selección Favorita" } });
 
     // Open recipe picker
@@ -2067,7 +2109,7 @@ describe("OfferFormPage (V4)", () => {
 
     // OptionModal remains open with draft preserved
     expect(screen.getByRole("dialog", { name: /Agregar opción/ })).toBeInTheDocument();
-    expect(screen.getByLabelText("Nombre mostrado (opcional)")).toHaveValue("Mi Selección Favorita");
+    expect(screen.getByLabelText("Nombre mostrado")).toHaveValue("Mi Selección Favorita");
 
     expect(pickerBtn).toHaveFocus();
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
@@ -2127,6 +2169,7 @@ describe("OfferFormPage (V4)", () => {
     fireEvent.click(screen.getByRole("button", { name: /Elegir receta/ }));
     await screen.findByRole("heading", { name: "Receta Hamburguesa", level: 3 });
     fireEvent.click(screen.getByRole("button", { name: "Asignar" }));
+    fireEvent.change(screen.getByLabelText("Nombre mostrado"), { target: { value: "Receta Hamburguesa" } });
     fireEvent.click(screen.getByRole("button", { name: "Guardar opción" }));
 
     // Attempt 3: submit valid offer -> exact 1 call
@@ -2223,6 +2266,10 @@ describe("OfferFormPage (V4)", () => {
       screen.getByText("Insumo de inventario: Refresco de Cola 355ml (1 pza)")
     ).toBeVisible();
     expect(screen.getByLabelText("Unidad de medida")).toHaveValue("pza");
+    expect(screen.getByLabelText("Nombre mostrado")).toHaveValue("");
+    fireEvent.click(screen.getByRole("button", { name: "Guardar opción" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("nombre mostrado");
+    expect(screen.getByRole("dialog")).toBeVisible();
 
     // Capture direct content quantity (separate from the 2 rounds of the slot)
     fireEvent.change(screen.getByLabelText("Cantidad del artículo"), {
@@ -2232,6 +2279,7 @@ describe("OfferFormPage (V4)", () => {
       screen.getByText("Insumo de inventario: Refresco de Cola 355ml (3 pza)")
     ).toBeVisible();
 
+    fireEvent.change(screen.getByLabelText("Nombre mostrado"), { target: { value: "Refresco de Cola 355ml" } });
     fireEvent.click(screen.getByRole("button", { name: "Guardar opción" }));
 
     // Verify slot card shows 2 rondas de selección for the slot and 3 pza for the option content

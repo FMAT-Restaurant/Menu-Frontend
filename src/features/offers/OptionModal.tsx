@@ -322,6 +322,7 @@ export function OptionModal({
     quantity,
     unit,
   );
+  const fixedSource = initialData?.optionId ? initialData.originalSourceType ?? initialData.sourceType : null;
 
   return (
     <dialog
@@ -381,10 +382,11 @@ export function OptionModal({
           )}
 
           <div className="form-field">
-            <label htmlFor="option-display-name">Nombre mostrado (opcional)</label>
+            <label htmlFor="option-display-name">Nombre mostrado</label>
             <input
               id="option-display-name"
               type="text"
+              required
               value={displayName}
               onChange={(e) => handleDisplayNameChange(e.target.value)}
               placeholder="Ej. Coca-Cola o Papas a la francesa"
@@ -404,7 +406,7 @@ export function OptionModal({
           <div className="form-field">
             <span className="field-label">Origen del contenido de esta opción</span>
             <div className="source-picker-buttons">
-              <button
+              {fixedSource !== "INVENTORY_ITEM" && <button
                 ref={recipePickerBtnRef}
                 type="button"
                 className="source-btn"
@@ -414,9 +416,10 @@ export function OptionModal({
                 <span className="source-btn__desc">
                   Seleccionar una preparación de la biblioteca.
                 </span>
-              </button>
-              {onOpenInventoryPicker && (
+              </button>}
+              {onOpenInventoryPicker && fixedSource !== "RECIPE" && (
                 <button
+                  ref={fixedSource === "INVENTORY_ITEM" ? recipePickerBtnRef : undefined}
                   type="button"
                   className="source-btn"
                   onClick={onOpenInventoryPicker}

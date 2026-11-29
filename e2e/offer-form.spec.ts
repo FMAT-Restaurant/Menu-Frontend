@@ -197,6 +197,7 @@ test("creates and deletes an offer updating catalog offerCount within cache TTL 
   await page.getByRole("button", { name: "Elegir receta" }).click();
   const recipeArticle = page.getByRole("article", { name: "Receta Hamburguesa" });
   await recipeArticle.getByRole("button", { name: "Asignar" }).click();
+  await page.getByLabel("Nombre mostrado").fill("Receta Hamburguesa");
   await page.getByRole("button", { name: "Guardar opción" }).click();
 
   // Step 5: Save offer -> invalidates catalog entries cache and navigates to offers view
@@ -297,7 +298,7 @@ test("manages single-dialog Escape steps preserving option draft and restoring f
   await expect(optionDialog).toBeVisible();
 
   // Type a custom display name in the option draft
-  const displayNameInput = page.getByLabel("Nombre mostrado (opcional)");
+  const displayNameInput = page.getByLabel("Nombre mostrado");
   await displayNameInput.fill("Papas Rústicas");
 
   // Open nested recipe picker
