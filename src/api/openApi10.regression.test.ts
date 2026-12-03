@@ -42,6 +42,18 @@ test("requests the printable PDF directly and retains the download filename", as
   await expect(repository.getPrintableMenu?.()).resolves.toEqual({ pdf, filename: "carta.pdf" });
 });
 
+test("uses a default download name for a PDF without an exposed filename and rejects a proxy HTML response", async () => {
+  const pdf = new Blob(["%PDF-1.4"], { type: "application/pdf" });
+  const html = new Blob(["<html>Proxy error</html>"], { type: "text/html" });
+  const adapter = jest.fn<ReturnType<AxiosAdapter>, Parameters<AxiosAdapter>>()
+    .mockImplementationOnce(async config => ({ config, status: 200, statusText: "OK", headers: {}, data: pdf }))
+    .mockImplementationOnce(async config => ({ config, status: 200, statusText: "OK", headers: {}, data: html }));
+  const repository = createMenuApi(axios.create({ adapter }));
+
+  await expect(repository.getPrintableMenu!()).resolves.toEqual({ pdf, filename: "carta-del-menu.pdf" });
+  await expect(repository.getPrintableMenu!()).rejects.toThrow("La respuesta no contiene un PDF.");
+});
+
 test("recovers the current image after a stale PUT and leaves the replacement for explicit retry", async () => {
   const before = { id: "image-1", url: "/old.png", thumbnailUrl: "/old-thumb.png" };
   const updated = { ...before, url: "/new.png", thumbnailUrl: "/new-thumb.png" };

@@ -158,6 +158,55 @@ test("offer editing preserves identities and omitted source fields and replays t
     .rejects.toMatchObject({ response: { status: 412 } });
 });
 
+test("replacing a demo image refreshes the versions of its owners and preserves its ID", async () => {
+  const repository = createDemoRepository();
+  const entry = await repository.getEntry("demo-entry-burger");
+  const offer = await repository.getOffer("demo-offer-combo");
+  const id = offer.data.image!.id!;
+  const opening = await repository.getMenuImage!(id);
+  const file = new File(["new image"], "replacement.png", { type: "image/png" });
+
+  await expect(repository.replaceMenuImage!(id, file, "")).rejects.toMatchObject({ response: { status: 428 } });
+  const updated = await repository.replaceMenuImage!(id, file, opening.etag!);
+  expect(updated).toMatchObject({ id, url: expect.stringContaining("data:image/png;base64,") });
+  expect((await repository.getMenuImage!(id)).etag).not.toBe(opening.etag);
+  expect(await repository.getEntry(entry.id)).toEqual(entry);
+  const refreshedOffer = await repository.getOffer(offer.data.id);
+  expect(refreshedOffer.data.image).toEqual(updated);
+  expect(refreshedOffer.etag).not.toBe(offer.etag);
+  await expect(repository.replaceMenuImage!(id, file, opening.etag!)).rejects.toMatchObject({ response: { status: 412 } });
+  expect((await repository.getMenuImage!(id)).data).toEqual(updated);
+
+  const originalEntryImage = await repository.getMenuImage!(entry.image!.id!);
+  const entryImage = await repository.replaceMenuImage!(originalEntryImage.data.id, file, originalEntryImage.etag!);
+  const refreshedEntry = await repository.getEntry(entry.id);
+  expect(refreshedEntry.image).toEqual(entryImage);
+  expect(refreshedEntry.etag).not.toBe(entry.etag);
+  expect(await repository.getOffer(offer.data.id)).toEqual(refreshedOffer);
+});
+
+test("demo images belonging to an archived entry or its offers cannot be replaced", async () => {
+  const repository = createDemoRepository();
+  const entry = await repository.getEntry("demo-entry-burger");
+  const file = new File(["new offer image"], "replacement.png", { type: "image/png" });
+  const imageId = await repository.uploadImage!(file, "upload-archived-offer-image");
+  const template = (await repository.getOffer("demo-offer-combo")).data;
+  await repository.createOffer(entry.id, {
+    presentationTag: "Presentación con foto propia", basePrice: template.basePrice,
+    composition: { slots: [{ name: "Principal", quantity: 1, options: [
+      { sourceType: "RECIPE", displayName: "Hamburguesa", recipeId: "demo-recipe-burger" },
+    ] }] },
+  }, imageId, "create-archived-offer");
+  await repository.setEntryStatus(entry.id, "ARCHIVED");
+
+  for (const id of [entry.image!.id!, imageId]) {
+    const opening = await repository.getMenuImage!(id);
+    await expect(repository.replaceMenuImage!(id, file, opening.etag!))
+      .rejects.toMatchObject({ response: { status: 409, data: { error: { code: "IMAGE_OWNER_ARCHIVED" } } } });
+    expect(await repository.getMenuImage!(id)).toEqual(opening);
+  }
+});
+
 test("offer creation assigns stable composition IDs and supports activation, deactivation and deletion", async () => {
   const repository = createDemoRepository();
   const draft = { presentationTag: "Nueva presentación", basePrice: 100, composition: { slots: [

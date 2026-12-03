@@ -52,9 +52,9 @@ function runDemoOperation<T>(operation: () => T): Promise<T> {
   }
 }
 
-function fail(status: number, message: string): never {
+function fail(status: number, message: string, code?: string): never {
   throw Object.assign(new Error(message), {
-    response: { status, data: { error: { message } } },
+    response: { status, data: { error: { message, code } } },
   });
 }
 
@@ -410,14 +410,23 @@ export function createDemoRepository(): MenuRepository {
       const url = await readImage(file);
       return runDemoOperation(() => {
         required(images, id, "La imagen");
+        if (!etag) fail(428, "Se requiere la versión vigente de la imagen.");
         checkVersion(id, etag);
+        const entryOwners = [...entries.values()].filter(entry => entry.image?.id === id);
+        const offerOwners = [...offers.values()].filter(offer => offer.image?.id === id);
+        if (entryOwners.some(entry => entry.status === "ARCHIVED") ||
+            offerOwners.some(offer => entries.get(offer.entryId)?.status === "ARCHIVED")) {
+          fail(409, "La imagen pertenece a una entrada archivada.", "IMAGE_OWNER_ARCHIVED");
+        }
         const image = { id, url, thumbnailUrl: url };
         images.set(id, image);
-        for (const [entryId, entry] of entries) {
-          if (entry.image?.id === id) entries.set(entryId, { ...entry, image });
+        for (const entry of entryOwners) {
+          entries.set(entry.id, { ...entry, image });
+          bump(entry.id);
         }
-        for (const [offerId, offer] of offers) {
-          if (offer.image?.id === id) offers.set(offerId, { ...offer, image });
+        for (const offer of offerOwners) {
+          offers.set(offer.id, { ...offer, image });
+          bump(offer.id);
         }
         bump(id);
         return image;
