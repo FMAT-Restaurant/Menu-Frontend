@@ -1065,7 +1065,7 @@ export function RecipeFormContent({
         let page = 1;
         for (;;) {
           const candidates = await repository.listRecipes({ q: submitted.name, page, pageSize: 100 });
-          const matching = candidates.data.find(recipe => recipe.name === submitted.name &&
+          const matching = candidates.data.some(recipe => recipe.name === submitted.name &&
             recipe.description === submitted.description &&
             sameDraft(recipe.supplies.map(({ inventoryItemId, quantity }) => ({ inventoryItemId, quantity })), submitted.supplies));
           if (matching) {

@@ -93,6 +93,12 @@ export interface EntryFormPageProps {
   onSaved?: (receipt: LocalSaveReceipt) => Promise<void>;
 }
 
+function entrySubmitLabel(editing: boolean, stage: Model["stage"], file: File | null) {
+  if (!editing || stage === "persist") return progressLabels[stage];
+  if (stage === "upload") return "Reemplazando imagen…";
+  return file ? "Reemplazar imagen" : "Guardar cambios";
+}
+
 function EntryFormEditor({
   repository,
   entryId,
@@ -134,9 +140,7 @@ function EntryFormEditor({
   const saveDisabled = !model.recoveryReady || disabled || model.saveSucceeded || model.imageValidating || Boolean(model.imageError) ||
     (model.hasDataChanges && !model.versionReady) || conflict || model.uncertain !== "idle" ||
     (!canWrite && !canStatus && !(editing && canWriteImages && model.file));
-  let saveLabel = progressLabels[model.stage];
-  if (editing && !busy) saveLabel = model.file ? "Reemplazar imagen" : "Guardar cambios";
-  if (editing && model.stage === "upload") saveLabel = "Reemplazando imagen…";
+  const saveLabel = entrySubmitLabel(editing, model.stage, model.file);
 
   useEffect(() => { if (model.failureEpoch) summary.current?.focus(); }, [model.failureEpoch]);
 

@@ -1151,10 +1151,10 @@ export function createOperationAttemptController<TDraft, TResult>(
         if (legacy) {
           const knownUnapplied = legacy === "unapplied" || stage.firstSentAt === null ||
             (stage.status === "pre_commit_rejected" && !stage.possibleWriteApplied);
+          const sentStatus = legacy === "edit" ? "precondition_conflict" : "requires_new_key";
           return Object.freeze({
             ...stage,
-            status: knownUnapplied ? "pre_commit_rejected" as const
-              : legacy === "edit" ? "precondition_conflict" as const : "requires_new_key" as const,
+            status: knownUnapplied ? "pre_commit_rejected" : sentStatus,
             possibleWriteApplied: !knownUnapplied,
             lastErrorCode: "LEGACY_CONTRACT",
             lastErrorMessage: knownUnapplied

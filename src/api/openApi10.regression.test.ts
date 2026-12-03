@@ -69,6 +69,37 @@ test("recovers the current image after a stale PUT and leaves the replacement fo
   expect(replaceMenuImage).toHaveBeenCalledWith(before.id, file, '"image-1"');
 });
 
+test("a replacement refuses a newer image discovered during the initial read", async () => {
+  const original = { id: "image-1", url: "/old.png" };
+  const newer = { ...original, url: "/newer.png" };
+  const getMenuImage = jest.fn().mockResolvedValue({ data: newer, etag: '"newer"' });
+  const replaceMenuImage = jest.fn();
+  const file = new File(["replacement"], "new.png", { type: "image/png" });
+  await expect(replaceCatalogImage({ getMenuImage, replaceMenuImage }, original, file, () => true))
+    .rejects.toMatchObject({ image: newer });
+  expect(replaceMenuImage).not.toHaveBeenCalled();
+});
+
+test("a rejected image replacement retains the server error without refreshing the image", async () => {
+  const image = { id: "image-1", url: "/original.png" };
+  const getMenuImage = jest.fn().mockResolvedValue({ data: image, etag: '"image-1"' });
+  const archived = { response: { status: 409, data: { error: { code: "IMAGE_OWNER_ARCHIVED" } } } };
+  const replaceMenuImage = jest.fn().mockRejectedValue(archived);
+  const file = new File(["replacement"], "new.png", { type: "image/png" });
+  await expect(replaceCatalogImage({ getMenuImage, replaceMenuImage }, image, file, () => true)).rejects.toBe(archived);
+  expect(getMenuImage).toHaveBeenCalledTimes(1);
+});
+
+test("an entry without an associated image cannot use the replacement route", async () => {
+  const getMenuImage = jest.fn();
+  const replaceMenuImage = jest.fn();
+  const file = new File(["replacement"], "new.png", { type: "image/png" });
+  await expect(replaceCatalogImage({ getMenuImage, replaceMenuImage }, { url: "/old.png" }, file, () => true))
+    .rejects.toThrow("La imagen vigente no tiene identificador.");
+  expect(getMenuImage).not.toHaveBeenCalled();
+  expect(replaceMenuImage).not.toHaveBeenCalled();
+});
+
 test("preserves domain error and validation violation codes", () => {
   expect(contractErrorResponse({ error: { message: "Entrada archivada", code: "ENTRY_ARCHIVED" } })).toMatchObject({
     code: "ENTRY_ARCHIVED",

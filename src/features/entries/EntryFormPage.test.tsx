@@ -28,7 +28,7 @@ const entry: MenuEntryDetail = {
   categoryIds: ["category-1"],
 };
 
-const currentImage = { id: "img-current", url: "https://example.com/entry.png" };
+const currentImage = { id: "img-current", url: "https://example.com/entry.png", thumbnailUrl: "https://example.com/entry.png" };
 
 type EntryFormRepository = Required<Pick<
   MenuRepository,
@@ -694,6 +694,82 @@ test("using the current entry after a conflict waits for the pending draft and i
   expect(screen.queryByText("hamburguesa.png")).not.toBeInTheDocument();
   expect(api.updateEntry).toHaveBeenCalledTimes(1);
   expect(api.replaceMenuImage).not.toHaveBeenCalled();
+});
+
+test("a restored archive with a pending image checks the original entry version before uploading", async () => {
+  const api = repository();
+  const opening = { ...entry, image: currentImage };
+  const latest = { ...opening, description: "Cambio concurrente", etag: '"entry-rev-2"' };
+  api.getEntry.mockResolvedValueOnce(opening).mockResolvedValue(latest);
+  api.replaceMenuImage.mockRejectedValueOnce(rejected(503));
+  const storage = createIndexedDbPendingOperationStorage({ idbFactory: createControllableIndexedDbHarness().factory });
+  const path = "/entries/entry-1/edit";
+  const view = renderPage(api, path, undefined, storage);
+  await screen.findByDisplayValue(entry.brandName);
+  await chooseValidImage();
+  fireEvent.change(screen.getByRole("combobox", { name: "Estado administrativo" }), { target: { value: "ARCHIVED" } });
+  fireEvent.click(screen.getByRole("button", { name: "Reemplazar imagen" }));
+  await screen.findByRole("alert");
+  view.unmount();
+
+  renderPage(api, path, undefined, storage);
+  const submit = await screen.findByRole("button", { name: "Reemplazar imagen" });
+  await waitFor(() => expect(submit).toBeEnabled());
+  fireEvent.click(submit);
+  expect(await screen.findByRole("button", { name: "Revisar entrada actual" })).toBeVisible();
+  expect(api.replaceMenuImage).toHaveBeenCalledTimes(1);
+  expect(api.updateEntry).not.toHaveBeenCalled();
+});
+
+test("after leaving an entry while image metadata is loading, its replacement is not sent", async () => {
+  const api = repository();
+  api.getEntry.mockResolvedValue({ ...entry, image: currentImage });
+  const metadata = pending<{ data: typeof currentImage; etag: string }>();
+  api.getMenuImage.mockReturnValueOnce(metadata.promise);
+  const storage = createIndexedDbPendingOperationStorage({ idbFactory: createControllableIndexedDbHarness().factory });
+  const view = renderPage(api, "/entries/entry-1/edit", undefined, storage);
+  await screen.findByDisplayValue(entry.brandName);
+  const image = await chooseValidImage();
+  fireEvent.click(screen.getByRole("button", { name: "Reemplazar imagen" }));
+  await waitFor(() => expect(api.getMenuImage).toHaveBeenCalledWith(currentImage.id));
+  view.unmount();
+  await act(async () => metadata.resolve({ data: currentImage, etag: '"image-rev-1"' }));
+  expect(api.replaceMenuImage).not.toHaveBeenCalledWith(currentImage.id, image, expect.anything());
+  expect(api.updateEntry).not.toHaveBeenCalled();
+});
+
+test("a failed IndexedDB read blocks editing writes until the saved draft can be checked", async () => {
+  const api = repository();
+  const storage = createIndexedDbPendingOperationStorage({ idbFactory: createControllableIndexedDbHarness().factory });
+  const read = jest.spyOn(storage, "getRecord").mockRejectedValueOnce(new Error("IndexedDB indisponible"));
+  renderPage(api, "/entries/entry-1/edit", undefined, storage);
+  const retry = await screen.findByRole("button", { name: "Reintentar recuperación" });
+  await screen.findByDisplayValue(entry.brandName);
+  fireEvent.change(screen.getByLabelText("Descripción"), { target: { value: "Cambio tras recuperar" } });
+  expect(screen.getByRole("button", { name: "Guardar cambios" })).toBeDisabled();
+  expect(api.updateEntry).not.toHaveBeenCalled();
+  fireEvent.click(retry);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Guardar cambios" })).toBeEnabled());
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+test("warns that reload recovery is unavailable when IndexedDB cannot retain a pending replacement", async () => {
+  const api = repository();
+  api.getEntry.mockResolvedValue({ ...entry, image: currentImage });
+  const metadata = pending<{ data: typeof currentImage; etag: string }>();
+  api.getMenuImage.mockReturnValueOnce(metadata.promise);
+  api.replaceMenuImage.mockRejectedValueOnce(rejected(503));
+  const storage = createIndexedDbPendingOperationStorage({ idbFactory: createControllableIndexedDbHarness().factory });
+  jest.spyOn(storage, "saveRecord").mockRejectedValueOnce(new Error("Cuota superada"));
+  renderPage(api, "/entries/entry-1/edit", undefined, storage);
+  await screen.findByDisplayValue(entry.brandName);
+  const replacement = await chooseValidImage();
+  fireEvent.click(screen.getByRole("button", { name: "Reemplazar imagen" }));
+  expect(await screen.findByText("El navegador no pudo conservar el borrador para una recarga.")).toBeVisible();
+  await act(async () => metadata.resolve({ data: currentImage, etag: '"image-rev-1"' }));
+  expect(api.replaceMenuImage).toHaveBeenCalledWith(currentImage.id, replacement, '"image-rev-1"');
+  expect(screen.getByText(replacement.name)).toBeVisible();
+  expect(api.updateEntry).not.toHaveBeenCalled();
 });
 
 test("a pending review cannot replace the draft with a previously reviewed version", async () => {

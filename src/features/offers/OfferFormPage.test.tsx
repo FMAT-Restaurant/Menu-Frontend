@@ -1,6 +1,6 @@
 import { GuardedMemoryRouter as MemoryRouter } from "../../shared/GuardedMemoryRouter.test-helper";
 import { buildRecipeCreateScope } from "../recipes/RecipeFormDialog";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes } from "react-router-dom";
 import type {
   MenuEntryDetail,
@@ -1229,6 +1229,33 @@ describe("OfferFormPage (V4)", () => {
     expect(screen.queryByText("Plato Fuerte Modificado")).not.toBeInTheDocument();
   });
 
+  test("sends only changed group fields and explicitly clears a previously set course", async () => {
+    const repository = createMockRepository();
+    renderComponent(repository, "/entries/entry-1/offers/offer-1/edit");
+    await waitForOfferFormLoaded();
+    fireEvent.click(screen.getByRole("button", { name: "Editar grupo Plato principal" }));
+    fireEvent.change(screen.getByLabelText("Nombre del grupo"), { target: { value: "Platos a elegir" } });
+    fireEvent.change(screen.getByLabelText(/Curso \/ tiempo sugerido/), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar grupo" }));
+    fireEvent.click(screen.getByRole("button", { name: "Guardar oferta" }));
+
+    await waitFor(() => expect(repository.updateOffer).toHaveBeenCalledWith("offer-1", {
+      composition: { slots: [{ slotId: "slot-1", name: "Platos a elegir", course: null }] },
+    }, '"offer-rev-1"', expect.any(String)));
+  });
+
+  test("leaves an unchanged offer untouched when the edit form is submitted", async () => {
+    const repository = createMockRepository();
+    renderComponent(repository, "/entries/entry-1/offers/offer-1/edit");
+    await waitForOfferFormLoaded();
+    const submit = screen.getByRole("button", { name: "Guardar oferta" });
+    await waitFor(() => expect(submit).toBeEnabled());
+    await act(async () => { fireEvent.click(submit); });
+    expect(repository.updateOffer).not.toHaveBeenCalled();
+    expect(repository.uploadEntryImage).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Etiqueta de presentación")).toHaveValue(mockOffer.presentationTag);
+  });
+
   test("allows editing, deleting, and toggling options in the offer", async () => {
     const repository = createMockRepository();
     renderComponent(repository, "/entries/entry-1/offers/offer-1/edit");
@@ -1447,6 +1474,36 @@ describe("OfferFormPage (V4)", () => {
       '"offer-rev-inv"',
       expect.any(String),
     );
+  });
+
+  test("updates the article and quantity of an existing inventory option without sending its display unit", async () => {
+    const repository = createMockRepository();
+    const existing = {
+      ...mockOffer,
+      composition: { slots: [{ ...mockOffer.composition.slots[0], options: [{
+        optionId: "inventory-option", sourceType: "INVENTORY_ITEM" as const, inventoryItemId: "water",
+        displayName: "Bebida individual", status: "ACTIVE" as const, quantity: 1, unit: "ml",
+      }] }] },
+    };
+    repository.getOffer.mockResolvedValueOnce({ data: existing, etag: '"inventory-offer"' });
+    repository.listInventoryItems.mockResolvedValue({
+      data: [{ id: "juice", name: "Jugo natural", unit: "L" }],
+      meta: { page: 1, pageSize: 10, total: 1, totalPages: 1 },
+    });
+    renderComponent(repository, "/entries/entry-1/offers/offer-1/edit");
+    await waitForOfferFormLoaded();
+    fireEvent.click(screen.getByRole("button", { name: "Editar opción Bebida individual" }));
+    fireEvent.click(screen.getByRole("button", { name: /Elegir artículo de inventario/ }));
+    const result = await screen.findByRole("row", { name: /Jugo natural/ });
+    fireEvent.click(within(result).getByRole("button", { name: "Asignar" }));
+    fireEvent.change(screen.getByLabelText("Cantidad del artículo"), { target: { value: "2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar opción" }));
+    fireEvent.click(screen.getByRole("button", { name: "Guardar oferta" }));
+    await waitFor(() => expect(repository.updateOffer).toHaveBeenCalledWith("offer-1", {
+      composition: { slots: [{ slotId: "slot-1", options: [{
+        optionId: "inventory-option", sourceType: "INVENTORY_ITEM", inventoryItemId: "juice", quantity: 2,
+      }] }] },
+    }, '"inventory-offer"', expect.any(String)));
   });
 
   test("validates when a slot has no options", async () => {

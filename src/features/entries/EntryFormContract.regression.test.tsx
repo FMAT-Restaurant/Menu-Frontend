@@ -22,15 +22,18 @@ test("desarchiva con un PATCH de estado aunque la sesión no pueda editar ni con
     createEntry: jest.fn(),
     updateEntry: jest.fn().mockResolvedValue(entry),
   };
+  const storage = createIndexedDbPendingOperationStorage({ idbFactory: createControllableIndexedDbHarness().factory });
   render(<PermissionProvider token={permissionToken(["menu:entries:read", "menu:entries:status"])}>
     <GuardedMemoryRouter initialEntries={["/entries/entry-1/edit"]}>
-      <Routes><Route path="/entries/:entryId/edit" element={<EntryFormPage repository={repository} onSaved={jest.fn()} />} /></Routes>
+      <Routes><Route path="/entries/:entryId/edit" element={<EntryFormPage repository={repository} onSaved={jest.fn()} storage={storage} />} /></Routes>
     </GuardedMemoryRouter>
   </PermissionProvider>);
   const status = await screen.findByRole("combobox", { name: "Estado administrativo" });
   await waitFor(() => expect(status).toBeEnabled());
   fireEvent.change(status, { target: { value: "INACTIVE" } });
-  fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+  const save = screen.getByRole("button", { name: "Guardar cambios" });
+  await waitFor(() => expect(save).toBeEnabled());
+  fireEvent.click(save);
   await waitFor(() => expect(repository.updateEntry).toHaveBeenCalledWith("entry-1", { status: "INACTIVE" }, '"entry-1"'));
   expect(repository.listCategories).not.toHaveBeenCalled();
 });

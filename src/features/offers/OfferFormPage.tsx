@@ -298,8 +298,8 @@ function buildUpdateDraft(draft: OfferFormDraftState, baseline: OfferFormDraftSt
     });
     return {
       ...(slot.slotId ? { slotId: slot.slotId } : {}),
-      ...(!previous || slot.name !== previous.name ? { name: slot.name } : {}),
-      ...(!previous || slot.quantity !== previous.quantity ? { quantity: slot.quantity } : {}),
+      ...(slot.name !== previous?.name ? { name: slot.name } : {}),
+      ...(slot.quantity !== previous?.quantity ? { quantity: slot.quantity } : {}),
       ...((slot.course ?? null) !== (previous?.course ?? null) ? { course: slot.course } : {}),
       ...(optionsChanged ? { options: slot.options.map(option => {
         const old = option.optionId ? previousOptions.get(option.optionId) : undefined;
@@ -1340,6 +1340,29 @@ function OfferFormPageContent({
     }
   }
 
+  async function completeConfirmedImage(
+    controller: OperationAttemptController<OfferFormDraftState, MenuOfferDetail>,
+    original: MenuImage | null,
+    replacement: File,
+    restoredOnly: boolean,
+  ) {
+    const notice = "Los datos de la oferta se guardaron. El reemplazo de imagen sigue pendiente.";
+    if (restoredOnly) {
+      setSavedNotice(notice);
+      return false;
+    }
+    try {
+      await saveOfferImage(controller, original, replacement);
+      return isCurrentController(controller);
+    } catch (error) {
+      if (isCurrentController(controller)) {
+        setSavedNotice(notice);
+        setFormError(extractStructuredErrorMessage(error));
+      }
+      return false;
+    }
+  }
+
   async function handleConfirmedResult(attemptResult: OperationExecutionResult<OfferFormDraftState, MenuOfferDetail>, restoredOnly = false) {
     const controller = controllerRef.current;
     if (!controller || !isCurrentController(controller)) return;
@@ -1370,21 +1393,7 @@ function OfferFormPageContent({
     if (isStrongEtag(result.etag)) openingEtagRef.current = result.etag;
     const replacement = attemptResult.record.stages[attemptResult.record.currentStageIndex]?.operationKind === "offer.patch"
       ? sent?.imageFile : undefined;
-    if (replacement) {
-      if (restoredOnly) {
-        setSavedNotice("Los datos de la oferta se guardaron. El reemplazo de imagen sigue pendiente.");
-        return;
-      }
-      try {
-        await saveOfferImage(controller, result.image, replacement);
-        if (!isCurrentController(controller)) return;
-      } catch (error) {
-        if (!isCurrentController(controller)) return;
-        setSavedNotice("Los datos de la oferta se guardaron. El reemplazo de imagen sigue pendiente.");
-        setFormError(extractStructuredErrorMessage(error));
-        return;
-      }
-    }
+    if (replacement && !await completeConfirmedImage(controller, result.image, replacement, restoredOnly)) return;
     await finishConfirmedOffer(attemptResult, controller, result, restoredOnly);
   }
 
@@ -1399,6 +1408,56 @@ function OfferFormPageContent({
     } else {
       setUncertainStage(null);
     }
+  }
+
+  function shouldSaveImageOnly(recovering: boolean, pending: SealedOperationAttempt | null) {
+    if (!isEditing || recovering) return false;
+    if (pending && !["succeeded", "pre_commit_rejected", "precondition_conflict"].includes(pending.status)) return false;
+    return Object.keys(buildUpdateDraft(draftRef.current, baseDraft.current)).length === 0;
+  }
+
+  async function saveImageOnly(controller: OperationAttemptController<OfferFormDraftState, MenuOfferDetail>,
+    pending: SealedOperationAttempt | null) {
+    if (!selectedFile) return false;
+    await saveOfferImage(controller, existingImage, selectedFile);
+    if (!isCurrentController(controller)) return false;
+    setSavedNotice("La imagen de la oferta se reemplazó.");
+    if (pending?.status !== "succeeded") return false;
+    await controller.abandonFlow();
+    return true;
+  }
+
+  function showSaveValidation(message: string) {
+    setValidationAttempted(true);
+    setFormError(message);
+    requestAnimationFrame(() => {
+      const target = formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]:not(input[type="file"])')
+        ?? formRef.current?.querySelector<HTMLElement>("#offer-form-error");
+      target?.focus({ preventScroll: true });
+      target?.scrollIntoView?.({ block: "center" });
+    });
+  }
+
+  async function sendOfferChanges(
+    controller: OperationAttemptController<OfferFormDraftState, MenuOfferDetail>,
+    pending: SealedOperationAttempt | null,
+    recovering: boolean,
+  ) {
+    if (!canEditDetails) {
+      setFormError("Tu permiso permite reemplazar la imagen. Para guardar otros cambios necesitas permiso de edición de ofertas.");
+      return;
+    }
+    await controller.updateEditableDraft(draftRef.current);
+    if (needsNewOfferAttempt(pending, newOperationAuthorized)) {
+      await controller.startNewAttemptFromEditableDraft({ ifMatch: openingEtagRef.current,
+        confirmExpiredWindow: pending?.lastErrorCode === "LEGACY_CONTRACT",
+        preserveConfirmedImage: !selectedFile || selectedFile === controller.getRecord()?.submittedDraft?.imageFile });
+      setNewOperationAuthorized(false);
+    }
+    const result = recovering ? await controller.retryPending() : await controller.submit();
+    if (!isCurrentController(controller)) return;
+    if (result.status === "succeeded") await handleConfirmedResult(result);
+    else handleAttemptFailure(controller);
   }
 
   async function executeSave(action: "submit" | "retry") {
@@ -1418,14 +1477,7 @@ function OfferFormPageContent({
       imageValidating,
     });
     if (blockerMessage) {
-      setValidationAttempted(true);
-      setFormError(blockerMessage);
-      requestAnimationFrame(() => {
-        const target = formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]:not(input[type="file"])')
-          ?? formRef.current?.querySelector<HTMLElement>("#offer-form-error");
-        target?.focus({ preventScroll: true });
-        target?.scrollIntoView?.({ block: "center" });
-      });
+      showSaveValidation(blockerMessage);
       return;
     }
     const recovering = action === "retry" || pending?.status === "uncertain" || pending?.status === "conflict_in_progress";
@@ -1434,35 +1486,11 @@ function OfferFormPageContent({
     setFormError("");
     let resetController = false;
     try {
-      if (action === "submit" && isEditing && !recovering &&
-          (!pending || pending.status === "succeeded" || pending.status === "pre_commit_rejected" || pending.status === "precondition_conflict") &&
-          Object.keys(buildUpdateDraft(draftRef.current, baseDraft.current)).length === 0) {
-        if (selectedFile) {
-          await saveOfferImage(controller, existingImage, selectedFile);
-          if (!isCurrentController(controller)) return;
-          if (pending?.status === "succeeded") {
-            await controller.abandonFlow();
-            resetController = true;
-          }
-          setSavedNotice("La imagen de la oferta se reemplazó.");
-        }
+      if (shouldSaveImageOnly(recovering, pending)) {
+        resetController = await saveImageOnly(controller, pending);
         return;
       }
-      if (!canEditDetails) {
-        setFormError("Tu permiso permite reemplazar la imagen. Para guardar otros cambios necesitas permiso de edición de ofertas.");
-        return;
-      }
-      await controller.updateEditableDraft(draftRef.current);
-      if (needsNewOfferAttempt(pending, newOperationAuthorized)) {
-        await controller.startNewAttemptFromEditableDraft({ ifMatch: openingEtagRef.current,
-          confirmExpiredWindow: pending?.lastErrorCode === "LEGACY_CONTRACT",
-          preserveConfirmedImage: selectedFile === controller.getRecord()?.submittedDraft?.imageFile });
-        setNewOperationAuthorized(false);
-      }
-      const result = recovering ? await controller.retryPending() : await controller.submit();
-      if (!isCurrentController(controller)) return;
-      if (result.status === "succeeded") await handleConfirmedResult(result);
-      else handleAttemptFailure(controller);
+      await sendOfferChanges(controller, pending, recovering);
     } catch (err) {
       if (isCurrentController(controller)) setFormError(extractStructuredErrorMessage(err));
     } finally {
@@ -1482,42 +1510,44 @@ function OfferFormPageContent({
 
   function handleManualRetry() { return executeSave("retry"); }
 
+  async function verifyPreviousCreation(controller: OperationAttemptController<OfferFormDraftState, MenuOfferDetail>) {
+    const record = controller.getRecord();
+    const submitted = record?.submittedDraft;
+    if (!repository.listOffers || !submitted) {
+      setSavedNotice("Consulta las ofertas de la entrada antes de preparar otro envío.");
+      return false;
+    }
+    setReviewLoading(true);
+    try {
+      let page = 1;
+      for (;;) {
+        const candidates = await repository.listOffers(entryId, page, 100);
+        if (!isCurrentController(controller)) return false;
+        const matching = candidates.data.some(offer => offer.image?.id === record.confirmedImageId ||
+          (offer.presentationTag === submitted.presentationTag.trim() && offer.basePrice === Number(submitted.basePrice)));
+        if (matching) {
+          setSavedNotice("Encontramos una oferta que coincide con el envío anterior. Revisa las ofertas de esta entrada antes de crear otra.");
+          return false;
+        }
+        if (page >= candidates.meta.totalPages) return true;
+        page++;
+      }
+    } catch (error) {
+      if (isCurrentController(controller)) setSavedNotice(toSpanishErrorMessage(error, "No se pudo comprobar si se guardó la oferta anterior."));
+      return false;
+    } finally {
+      if (isCurrentController(controller)) setReviewLoading(false);
+    }
+  }
+
   async function handleStartNewOperation() {
     const controller = controllerRef.current;
     const attempt = controller?.getCurrentAttempt();
-    if (!recoveryReady || saving || reviewLoading || isSubmittingRef.current ||
-      attempt?.status !== "requires_new_key" ||
-      (attempt.lastErrorCode !== "LEGACY_CONTRACT" && isAttemptWindowExpired(attempt))) return;
+    if (!controller || !recoveryReady || saving || reviewLoading || isSubmittingRef.current ||
+      attempt?.status !== "requires_new_key") return;
     if (attempt.lastErrorCode === "LEGACY_CONTRACT") {
-      const record = controller?.getRecord();
-      if (!repository.listOffers || !record?.submittedDraft) {
-        setSavedNotice("Consulta las ofertas de la entrada antes de preparar otro envío.");
-        return;
-      }
-      const submitted = record.submittedDraft;
-      setReviewLoading(true);
-      try {
-        let page = 1;
-        for (;;) {
-          const candidates = await repository.listOffers(entryId, page, 100);
-          if (!controller || !isCurrentController(controller)) return;
-          const matching = candidates.data.some(offer => offer.image?.id === record.confirmedImageId ||
-            (offer.presentationTag === submitted.presentationTag.trim() &&
-              offer.basePrice === Number(submitted.basePrice)));
-          if (matching) {
-            setSavedNotice("Encontramos una oferta que coincide con el envío anterior. Revisa las ofertas de esta entrada antes de crear otra.");
-            return;
-          }
-          if (page >= candidates.meta.totalPages) break;
-          page++;
-        }
-      } catch (error) {
-        setSavedNotice(toSpanishErrorMessage(error, "No se pudo comprobar si se guardó la oferta anterior."));
-        return;
-      } finally {
-        setReviewLoading(false);
-      }
-    }
+      if (!await verifyPreviousCreation(controller)) return;
+    } else if (isAttemptWindowExpired(attempt)) return;
     // Authorization is explicit; sealing waits for Save so later edits are included.
     setNewOperationAuthorized(true);
     setUncertainStage(null);
@@ -1525,6 +1555,7 @@ function OfferFormPageContent({
     setSavedNotice("Nueva operación preparada. Pulsa Guardar oferta para enviar tus cambios.");
   }
 
+  const idleSubmitLabel = isEditing && selectedFile ? "Reemplazar imagen" : "Guardar oferta";
   const guard = useEditGuard({
     get dirty() { return !exitSucceeded.current && !sameDraft(draftRef.current, baseDraft.current); },
     get blocked() {
@@ -1766,7 +1797,7 @@ function OfferFormPageContent({
                 className="button button--primary"
                 disabled={loading || exitSucceeded.current || !recoveryReady || saving || reviewLoading || requiresNewOperation || recoveryExpired || imageValidating || (!canEditDetails && !selectedFile) || isSubmittingRef.current || Boolean(conflictNotice) || Boolean(ambiguousNotice)}
               >
-                {saving ? "Guardando…" : isEditing && selectedFile ? "Reemplazar imagen" : "Guardar oferta"}
+                {saving ? "Guardando…" : idleSubmitLabel}
               </button>
             </footer>
           </form>

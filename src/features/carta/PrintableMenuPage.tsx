@@ -282,8 +282,8 @@ function PrintableMenuPdf({ loadPdf }: Readonly<{ loadPdf: NonNullable<MenuRepos
       if (controller.signal.aborted) return;
       objectUrl = URL.createObjectURL(pdf);
       setPreview({ url: objectUrl, filename });
-    }).catch((failure: unknown) => {
-      if (!controller.signal.aborted && !isGlobalAuthError(failure)) setError("No se pudo generar la carta imprimible.");
+    }).catch((error_: unknown) => {
+      if (!controller.signal.aborted && !isGlobalAuthError(error_)) setError("No se pudo generar la carta imprimible.");
     }).finally(() => {
       if (!controller.signal.aborted) setLoading(false);
     });
@@ -296,7 +296,7 @@ function PrintableMenuPdf({ loadPdf }: Readonly<{ loadPdf: NonNullable<MenuRepos
   return (
     <div className="app-shell carta-shell">
       <main className="menu-page carta-page">
-        <div className="carta-toolbar" role="region" aria-label="Acciones de la carta">
+        <section className="carta-toolbar" aria-label="Acciones de la carta">
           <Link className="back-link carta-toolbar__back" to={returnTo}><Icon name="arrow-left" /> Volver al catálogo</Link>
           <div className="carta-toolbar__actions">
             <button type="button" className="button button--secondary" disabled={loading} onClick={() => setRevision(value => value + 1)}>
@@ -304,9 +304,9 @@ function PrintableMenuPdf({ loadPdf }: Readonly<{ loadPdf: NonNullable<MenuRepos
             </button>
             {preview && <a className="button button--primary" href={preview.url} download={preview.filename}>Descargar PDF</a>}
           </div>
-        </div>
+        </section>
         <h1 data-route-heading tabIndex={-1}>Carta del menú</h1>
-        {loading && <p role="status" className="feedback">Generando carta imprimible…</p>}
+        {loading && <output className="feedback">Generando carta imprimible…</output>}
         {error && <p role="alert" className="feedback feedback--error">{error}</p>}
         {preview && <iframe className="carta-pdf" src={preview.url} title="Vista previa de la carta del menú en PDF" />}
       </main>

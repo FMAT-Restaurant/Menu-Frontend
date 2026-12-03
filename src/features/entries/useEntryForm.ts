@@ -53,7 +53,7 @@ type EntryEditDraft = {
   fields: EntryFormDraft;
   file: File | null;
   etag?: string;
-  expectedImage?: MenuEntryDetail["image"];
+  expectedImage?: NonNullable<MenuEntryDetail["image"]> | null;
   dataConfirmed?: boolean;
   dataPending?: boolean;
 };
@@ -332,7 +332,9 @@ export function useEntryForm(
       editScope.current = scope;
       setRecoveryReady(false);
       void storage.getRecord<EntryEditDraft>(scope).then((record) => {
-        if (!active || !record) return;
+        if (!active) return;
+        setRecoveryReady(true);
+        if (!record) return;
         const restored = record.editableDraft;
         if (restored.dataPending !== false && !restored.dataConfirmed) {
           userEdited.current = true;
@@ -345,7 +347,9 @@ export function useEntryForm(
         setInfoNotice(restored.dataConfirmed && restored.file
           ? "Los datos se guardaron. El reemplazo de imagen sigue pendiente."
           : "Recuperamos los cambios pendientes de esta entrada. Revisa el formulario antes de guardar.");
-      }).catch(() => {}).finally(() => { if (active) setRecoveryReady(true); });
+      }).catch(() => {
+        if (active) setFailure(entryFailure(new Error("No pudimos recuperar los cambios pendientes de esta entrada.")));
+      });
     } else {
       editScope.current = null;
       setRecoveryReady(false);
@@ -544,6 +548,9 @@ export function useEntryForm(
     const hasChangesToSave = Object.keys(update).length > 0;
     const scope = editScope.current;
     const isCurrent = () => mounted.current && editScope.current === scope;
+    function assertCurrent() {
+      if (!isCurrent()) throw new DOMException("La edición ya se cerró.", "AbortError");
+    }
     async function preservePending(fields: EntryFormDraft, pendingFile: File | null, etag?: string) {
       if (!scope) return;
       const now = Date.now();
@@ -566,7 +573,7 @@ export function useEntryForm(
       progress.stage = "upload";
       setStage("upload");
       const image = await replaceCatalogImage(repository, expectedEditImage.current ?? current.image, file, isCurrent);
-      if (!isCurrent()) return;
+      assertCurrent();
       current = { ...current, image };
       expectedEditImage.current = undefined;
       resources.setEntry(current);
@@ -576,63 +583,78 @@ export function useEntryForm(
       savedImage = true;
       invalidateCatalogEntries(repository);
     }
+    function markPersisting() {
+      progress.stage = "persist";
+      setStage("persist");
+    }
+
+    function versionConflict() {
+      return Object.assign(new Error("La entrada cambió desde que la abriste."), { response: { status: 412 } });
+    }
+
+    async function replaceBeforeArchive() {
+      const beforeReplacement = draftFrom(current);
+      if (restoredEditVersion.current && restoredEditVersion.current !== current.etag) throw versionConflict();
+      await replaceImage();
+      assertCurrent();
+      markPersisting();
+      await preservePending(draft, null, restoredEditVersion.current ?? current.etag);
+      assertCurrent();
+      const refreshed = await repository.getEntry(id);
+      assertCurrent();
+      if (!sameDraft(beforeReplacement, draftFrom(refreshed)) || !isStrongEntryVersion(refreshed.etag)) {
+        throw versionConflict();
+      }
+      current = refreshed;
+      restoredEditVersion.current = undefined;
+      resources.setEntry(current);
+      await preservePending(draft, null, current.etag);
+    }
+
+    async function persistChanges() {
+      markPersisting();
+      const updated = await repository.updateEntry(id, update, restoredEditVersion.current ?? current.etag ?? "");
+      assertCurrent();
+      current = updated;
+      restoredEditVersion.current = undefined;
+      resources.setEntry(current);
+      baseDraft.current = draftFrom(current);
+      savedData = true;
+      invalidateCatalogEntries(repository);
+      if (file && !savedImage) await preservePending(draftFrom(current), file, current.etag);
+    }
+
+    async function reportEditFailure(error: unknown) {
+      if (!isCurrent()) return;
+      if (error instanceof CatalogImageChangedError) {
+        resources.setEntry({ ...current, image: error.image });
+        expectedEditImage.current = error.image;
+        setShowCurrentImage(true);
+        setFailure({ ...entryFailure(error), message: error.message });
+        await preservePending(savedData ? draftFrom(current) : draft, file, restoredEditVersion.current ?? current.etag);
+      } else if (progress.stage === "upload") {
+        const imageFailure = entryFailure(error);
+        setFailure({ ...imageFailure, kind: imageFailure.kind === "conflict" ? "validation" : imageFailure.kind });
+      } else {
+        saveFailure(error, progress.stage);
+      }
+      if (!isCurrent()) return;
+      if (savedData) setInfoNotice("Los datos se guardaron. El reemplazo de imagen sigue pendiente.");
+      else if (savedImage) setInfoNotice("La imagen se reemplazó. Los cambios de la entrada siguen pendientes.");
+    }
+
     try {
       if (file) await preservePending(draft, file, restoredEditVersion.current ?? current.etag);
-      if (update.status === "ARCHIVED" && file) {
-        const beforeReplacement = draftFrom(current);
-        if (restoredEditVersion.current && restoredEditVersion.current !== current.etag) {
-          throw { response: { status: 412 } };
-        }
-        await replaceImage();
-        if (!isCurrent()) return;
-        progress.stage = "persist";
-        setStage("persist");
-        await preservePending(draft, null, restoredEditVersion.current ?? current.etag);
-        if (!isCurrent()) return;
-        const refreshed = await repository.getEntry(id);
-        if (!isCurrent()) return;
-        if (!sameDraft(beforeReplacement, draftFrom(refreshed)) || !isStrongEntryVersion(refreshed.etag)) {
-          throw { response: { status: 412 } };
-        }
-        current = refreshed;
-        restoredEditVersion.current = undefined;
-        resources.setEntry(current);
-        await preservePending(draft, null, current.etag);
-      }
-      if (!isCurrent()) return;
-      if (hasChangesToSave) {
-        progress.stage = "persist";
-        setStage("persist");
-        current = await repository.updateEntry(id, update, restoredEditVersion.current ?? current.etag ?? "");
-        if (!isCurrent()) return;
-        restoredEditVersion.current = undefined;
-        resources.setEntry(current);
-        baseDraft.current = draftFrom(current);
-        savedData = true;
-        invalidateCatalogEntries(repository);
-        if (file && !savedImage) await preservePending(draftFrom(current), file, current.etag);
-      }
+      assertCurrent();
+      if (update.status === "ARCHIVED" && file) await replaceBeforeArchive();
+      assertCurrent();
+      if (hasChangesToSave) await persistChanges();
+      assertCurrent();
       if (!savedImage) await replaceImage();
-      if (!isCurrent()) return;
-      if (scope) await storage.deleteRecord(scope).catch(() => {});
+      assertCurrent();
+      await discardPendingEdit().catch(() => {});
     } catch (error: unknown) {
-      if (isCurrent()) {
-        if (error instanceof CatalogImageChangedError) {
-          resources.setEntry({ ...current, image: error.image });
-          expectedEditImage.current = error.image;
-          setShowCurrentImage(true);
-          setFailure({ ...entryFailure(error), message: error.message });
-          await preservePending(savedData ? draftFrom(current) : draft, file, restoredEditVersion.current ?? current.etag);
-        } else if (progress.stage === "upload") {
-          const imageFailure = entryFailure(error);
-          setFailure({ ...imageFailure, kind: imageFailure.kind === "conflict" ? "validation" : imageFailure.kind });
-        } else {
-          saveFailure(error, progress.stage);
-        }
-        if (isCurrent() && (savedData || savedImage)) setInfoNotice(savedData
-          ? "Los datos se guardaron. El reemplazo de imagen sigue pendiente."
-          : "La imagen se reemplazó. Los cambios de la entrada siguen pendientes.");
-      }
+      await reportEditFailure(error);
       return;
     } finally {
       if (isCurrent()) {
@@ -818,7 +840,10 @@ export function useEntryForm(
     infoNotice,
     navigationFailed,
     recoveryReady,
-    retryRecovery: () => setRecoveryRetry(value => value + 1),
+    retryRecovery: () => {
+      setFailure(null);
+      setRecoveryRetry(value => value + 1);
+    },
     finishNavigation: () => { if (confirmedReceipt.current) return finishNavigation(confirmedReceipt.current); },
     draft,
     file,

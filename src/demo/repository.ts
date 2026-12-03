@@ -467,7 +467,7 @@ export function createDemoRepository(): MenuRepository {
         for (const offer of offers.values()) if (offer.entryId === id) offers.delete(offer.id);
       });
     },
-    listOffers(entryId, page = 1, pageSize = 12, signal, excludeOfferId, excludeArchivedEntries) {
+    listOffers(entryId, page, pageSize, signal, excludeOfferId, excludeArchivedEntries) {
       return runDemoOperation(() => {
         signal?.throwIfAborted();
         let result = [...offers.values()];

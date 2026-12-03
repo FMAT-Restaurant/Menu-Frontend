@@ -207,6 +207,19 @@ test("demo images belonging to an archived entry or its offers cannot be replace
   }
 });
 
+test("copy candidates exclude the destination and offers under archived entries before pagination", async () => {
+  const repository = createDemoRepository();
+  await repository.setEntryStatus("demo-entry-burger", "ARCHIVED");
+  const destination = "demo-offer-lemonade";
+  expect((await repository.listOffers(undefined, 1, 12, undefined, destination)).data.map(offer => offer.id))
+    .toEqual(["demo-offer-burger", "demo-offer-combo"]);
+  expect(await repository.listOffers(undefined, 1, 1, undefined, destination, true)).toMatchObject({
+    data: [], meta: { total: 0, totalPages: 0 },
+  });
+  expect((await repository.listOffers(undefined, 1, 1, undefined, undefined, true)).data.map(offer => offer.id))
+    .toEqual([destination]);
+});
+
 test("offer creation assigns stable composition IDs and supports activation, deactivation and deletion", async () => {
   const repository = createDemoRepository();
   const draft = { presentationTag: "Nueva presentación", basePrice: 100, composition: { slots: [
