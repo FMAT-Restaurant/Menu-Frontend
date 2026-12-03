@@ -177,6 +177,7 @@ interface OffersCollectionProps {
   busy: boolean;
   offerPath: string;
   canWrite: boolean;
+  canEditOffer: boolean;
   canChangeStatus: boolean;
   returnTo: string;
   catalogReturnTo: string;
@@ -185,7 +186,7 @@ interface OffersCollectionProps {
   onReload(): void;
 }
 
-function OffersCollection({ isGlobal, isEmpty, offers, entryStatus, entryAvailable, updatingOffers, busy, offerPath, canWrite, canChangeStatus, returnTo, catalogReturnTo, onStatusChange, onDelete, onReload }: Readonly<OffersCollectionProps>) {
+function OffersCollection({ isGlobal, isEmpty, offers, entryStatus, entryAvailable, updatingOffers, busy, offerPath, canWrite, canEditOffer, canChangeStatus, returnTo, catalogReturnTo, onStatusChange, onDelete, onReload }: Readonly<OffersCollectionProps>) {
   if (isEmpty) {
     return <section className="empty-state offers-empty">
       <h2>No hay ofertas configuradas.</h2>
@@ -201,7 +202,7 @@ function OffersCollection({ isGlobal, isEmpty, offers, entryStatus, entryAvailab
   }
 
   return <section className={`offer-grid${updatingOffers ? " offer-grid--updating" : ""}`} aria-label={isGlobal ? "Ofertas del catálogo" : "Ofertas de la entrada"} aria-busy={updatingOffers}>
-    {offers.map((offer) => <OfferCard key={offer.id} offer={offer} entryStatus={entryStatus} entryAvailable={entryAvailable} busy={busy} canWrite={canWrite} canChangeStatus={canChangeStatus} returnTo={returnTo} catalogReturnTo={catalogReturnTo} onStatusChange={onStatusChange} onDelete={onDelete} />)}
+    {offers.map((offer) => <OfferCard key={offer.id} offer={offer} entryStatus={entryStatus} entryAvailable={entryAvailable} busy={busy} canWrite={canWrite} canEditOffer={canEditOffer} canChangeStatus={canChangeStatus} returnTo={returnTo} catalogReturnTo={catalogReturnTo} onStatusChange={onStatusChange} onDelete={onDelete} />)}
   </section>;
 }
 
@@ -247,6 +248,7 @@ function OffersResults({ initialLoading, result, offersLoading, first, last, ...
 
 function OffersPageContent({ repository }: Readonly<{ repository: Repository }>) {
   const canWrite = usePermission("menu:offers:write");
+  const canReplaceOfferImage = usePermission("menu:images:write");
   const canChangeStatus = usePermission("menu:offers:status");
   const { entryId } = useParams();
   const isGlobal = !entryId;
@@ -530,10 +532,7 @@ function OffersPageContent({ repository }: Readonly<{ repository: Repository }>)
     if (!versioned.etag) {
       throw new Error("No pudimos comprobar la versión de la oferta. Actualiza la lista antes de volver a intentarlo.");
     }
-    const draft = {
-      presentationTag: versioned.data.presentationTag ?? offer.presentationTag ?? "",
-      status,
-    };
+    const draft = { status };
     const idempotencyKey = crypto.randomUUID();
     const mutation = {
       offerId: offer.id,
@@ -783,6 +782,7 @@ function OffersPageContent({ repository }: Readonly<{ repository: Repository }>)
               busy={isCardActionBlocked}
               offerPath={offerPath}
               canWrite={canWrite}
+              canEditOffer={canWrite || canReplaceOfferImage}
               canChangeStatus={canChangeStatus}
               returnTo={location.pathname + location.search}
               catalogReturnTo={backTo}

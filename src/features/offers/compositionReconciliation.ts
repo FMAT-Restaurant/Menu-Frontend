@@ -113,7 +113,6 @@ function matchesRecipeContract(sentOpt: OptionDraft, respOpt: SlotOptionDetail):
 function matchesInventoryContract(sentOpt: OptionDraft, respOpt: SlotOptionDetail): boolean {
   if (respOpt.sourceType !== "INVENTORY_ITEM" || respOpt.inventoryItemId !== sentOpt.inventoryItemId) return false;
   if ((respOpt.quantity ?? 1) !== (sentOpt.quantity ?? 1)) return false;
-  if ((respOpt.unit || "u") !== (sentOpt.unit || "u")) return false;
   const expectedName = sentOpt.displayName || sentOpt.inventoryItemName || "Insumo";
   return respOpt.displayName === expectedName || respOpt.displayName === sentOpt.displayName;
 }

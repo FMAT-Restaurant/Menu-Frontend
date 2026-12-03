@@ -7,14 +7,14 @@ test.describe("Recipe Library and Selector Flow (T13)", () => {
       id: `recipe-${i + 1}`,
       name: `Receta Base ${i + 1}`,
       description: `Descripción de receta ${i + 1}`,
-      supplies: [{ inventoryItemId: "inv-1", quantity: 100, inventoryItem: { id: "inv-1", name: "Carne", unit: "g" } }],
+      ingredients: [{ inventoryItemId: "inv-1", quantity: 100, inventoryItem: { id: "inv-1", name: "Carne", unit: "g" } }],
     }));
     const page2Recipes = [
       {
         id: "recipe-51",
         name: "Receta 51 Especial",
         description: "Receta en la segunda página",
-        supplies: [{ inventoryItemId: "inv-2", quantity: 1, inventoryItem: { id: "inv-2", name: "Pan", unit: "pza" } }],
+        ingredients: [{ inventoryItemId: "inv-2", quantity: 1, inventoryItem: { id: "inv-2", name: "Pan", unit: "pza" } }],
       },
     ];
 
@@ -49,7 +49,7 @@ test.describe("Recipe Library and Selector Flow (T13)", () => {
       });
     });
 
-    await page.route("**/api/v1/items*", (route) =>
+    await page.route("**/items*", (route) =>
       route.fulfill({
         json: {
           items: [
@@ -103,12 +103,15 @@ test.describe("Recipe Library and Selector Flow (T13)", () => {
       }),
     );
 
-    await page.route("**/api/v1/items*", (route) => {
+    await page.route("**/items*", (route) => {
       const url = new URL(route.request().url());
       inventoryRequests.push(url);
       const q = url.searchParams.get("q")?.toLowerCase();
-      const items = q ? inventory.filter((item) => item.name.toLowerCase().includes(q)) : inventory;
-      return route.fulfill({ json: { items, total: items.length, page: 1, limit: 20, totalPages: 1 } });
+      const matches = q ? inventory.filter(item => item.name.toLowerCase().includes(q)) : inventory;
+      const limit = Number(url.searchParams.get("limit") ?? 10);
+      const page = Number(url.searchParams.get("page") ?? 1);
+      const items = matches.slice((page - 1) * limit, page * limit);
+      return route.fulfill({ json: { items, total: matches.length, page, limit, totalPages: Math.ceil(matches.length / limit) } });
     });
 
     await page.route("**/api/v1/menu/recipes", (route) => {
@@ -121,7 +124,7 @@ test.describe("Recipe Library and Selector Flow (T13)", () => {
             name: "Nueva Receta E2E",
             description: "Descripción E2E",
             instructions: "Instrucciones E2E",
-            supplies: [{ inventoryItemId: "inv-101", quantity: 3 }],
+            ingredients: [{ inventoryItemId: "inv-101", quantity: 3 }],
           },
         },
       });
@@ -137,10 +140,10 @@ test.describe("Recipe Library and Selector Flow (T13)", () => {
     await dialog.getByLabel("Descripción").fill("Descripción E2E");
     await dialog.getByLabel("Instrucciones").fill("Instrucciones E2E");
 
-    // Al enfocar el buscador se ve la lista completa que devuelve el inventario.
+    // El buscador muestra sugerencias acotadas antes de consultar por nombre.
     const search = dialog.getByRole("combobox", { name: "Buscar insumo para agregar" });
     await search.focus();
-    await expect(dialog.getByRole("option")).toHaveCount(51);
+    await expect(dialog.getByRole("option")).toHaveCount(10);
 
     // Escribir consulta al servidor con `q` y elegir el resultado lo agrega como insumo.
     await search.fill("Secreto");
@@ -157,10 +160,10 @@ test.describe("Recipe Library and Selector Flow (T13)", () => {
       name: "Nueva Receta E2E",
       description: "Descripción E2E",
       instructions: "Instrucciones E2E",
-      supplies: [{ inventoryItemId: "inv-101", quantity: 3 }],
+      ingredients: [{ inventoryItemId: "inv-101", quantity: 3 }],
     });
     expect(inventoryRequests.some((url) => url.searchParams.get("q") === "Secreto")).toBe(true);
-    expect(inventoryRequests.every((url) => !url.searchParams.has("page") && !url.searchParams.has("pageSize"))).toBe(true);
+    expect(inventoryRequests.every(url => !url.searchParams.has("pageSize"))).toBe(true);
   });
 
   test("isolates inventory error with independent retry without wiping the recipe draft", async ({ page }) => {
@@ -175,7 +178,7 @@ test.describe("Recipe Library and Selector Flow (T13)", () => {
       }),
     );
 
-    await page.route("**/api/v1/items*", (route) => {
+    await page.route("**/items*", (route) => {
       inventoryAttempts += 1;
       if (inventoryAttempts === 1) {
         return route.fulfill({
@@ -223,7 +226,7 @@ test.describe("Recipe Library and Selector Flow (T13)", () => {
               id: "recipe-sel-1",
               name: "Receta para Selección",
               description: "Para asignar a opción",
-              supplies: [],
+              ingredients: [],
             },
           ],
           meta: { page: 1, pageSize: 50, total: 1, totalPages: 1 },
@@ -255,7 +258,7 @@ test.describe("Recipe Library and Selector Flow (T13)", () => {
               id: "recipe-del-1",
               name: "Receta Para Borrar",
               description: "Para comprobar borrado",
-              supplies: [],
+              ingredients: [],
             },
           ],
           meta: { page: 1, pageSize: 50, total: 1, totalPages: 1 },
@@ -273,7 +276,7 @@ test.describe("Recipe Library and Selector Flow (T13)", () => {
               name: "Receta Para Borrar",
               description: "Para comprobar borrado",
               instructions: "Instrucciones para borrar",
-              supplies: [],
+              ingredients: [],
             },
           },
         });

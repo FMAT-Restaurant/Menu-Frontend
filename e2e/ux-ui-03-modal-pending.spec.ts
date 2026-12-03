@@ -8,7 +8,7 @@ test("pending DELETE keeps Tab and Shift+Tab inside the modal without closing or
   let deleted = false;
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
-  const recipe = { id: "ux03-pending-recipe", name: "Receta pendiente UX03", description: "Caso HTTP controlado", instructions: "Conservar foco durante eliminación", supplies: [] };
+  const recipe = { id: "ux03-pending-recipe", name: "Receta pendiente UX03", description: "Caso HTTP controlado", instructions: "Conservar foco durante eliminación", ingredients: [] };
 
   await page.route("**/api/v1/menu/recipes?*", route => route.fulfill({ json: {
     data: deleted ? [] : [recipe],

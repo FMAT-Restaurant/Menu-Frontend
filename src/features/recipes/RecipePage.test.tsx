@@ -1447,7 +1447,9 @@ describe("Recipe revisions and history (FE-14)", () => {
     expect(within(detailRev2).getByRole("button", { name: "Revisión siguiente" })).toBeDisabled();
 
     // Navigate to previous revision via step button
-    fireEvent.click(within(detailRev2).getByRole("button", { name: "Revisión anterior" }));
+    const previous = within(detailRev2).getByRole("button", { name: "Revisión anterior" });
+    await waitFor(() => expect(previous).toBeEnabled());
+    fireEvent.click(previous);
     const detailRev1 = await within(dialog).findByRole("article", { name: "Detalle de revisión 1" });
     await waitFor(() => expect(repository.getRecipeRevision).toHaveBeenCalledWith("rec-1", 1, expect.any(AbortSignal)));
     expect(within(detailRev1).getByText("Hamburguesa Original")).toBeVisible();
@@ -1516,7 +1518,9 @@ describe("Recipe revisions and history (FE-14)", () => {
     expect(within(rev2Detail).getByText("Receta eliminada")).toBeVisible();
     expect(within(rev2Detail).getByText("Tatemar jitomate y chiles antes de moler.")).toBeVisible();
 
-    fireEvent.click(within(rev2Detail).getByRole("button", { name: "Revisión anterior" }));
+    const previous = within(rev2Detail).getByRole("button", { name: "Revisión anterior" });
+    await waitFor(() => expect(previous).toBeEnabled());
+    fireEvent.click(previous);
     const rev1Detail = await within(deletedHistoryDialog).findByRole("article", { name: "Detalle de revisión 1" });
     expect(within(rev1Detail).getByText("Salsa Taquera")).toBeVisible();
     expect(within(rev1Detail).getByText("Licuar chiles y ajo.")).toBeVisible();

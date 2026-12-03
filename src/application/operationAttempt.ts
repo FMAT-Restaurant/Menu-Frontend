@@ -53,6 +53,7 @@ export type OperationAttemptStatus =
 
 export interface SealedOperationAttempt {
   readonly attemptId: string;
+  readonly contractVersion?: string;
   readonly operationKind: IdempotentOperationKind;
   readonly method: "POST" | "PATCH";
   readonly endpointPath: string;
@@ -334,6 +335,7 @@ export function createSealedAttempt(input: CreateSealedAttemptInput): SealedOper
   const now = input.now ?? Date.now();
   return Object.freeze({
     attemptId: generateIdempotencyKey(),
+    contractVersion: "10.0.0",
     operationKind: input.operationKind,
     method: input.method,
     endpointPath: input.endpointPath,
@@ -588,6 +590,7 @@ export interface SingleOrTwoStageFlowConfig<TDraft, TResult> {
   readonly now?: () => number;
   /** Retain confirmed writes until the consumer durably reconciles its editable draft. */
   readonly retainConfirmedResult?: boolean;
+  readonly reviewLegacyAttempt?: (attempt: SealedOperationAttempt) => "create" | "edit" | "unapplied" | null;
   readonly executeImageUpload?: (attempt: SealedOperationAttempt) => Promise<{ id: string }>;
   readonly getImageFile?: () => File | null;
   readonly stage1ImageUpload?: {
@@ -679,7 +682,7 @@ export function createOperationAttemptController<TDraft, TResult>(
       const stage1Attempt = createSealedAttempt({
         operationKind: "image.upload",
         method: "POST",
-        endpointPath: config.stage1ImageUpload?.endpointPath ?? "/media/images",
+        endpointPath: config.stage1ImageUpload?.endpointPath ?? "/menu/media/images",
         payload: sealMultipartFilePayload(
           imageFile,
           config.stage1ImageUpload?.fileName,
@@ -824,6 +827,9 @@ export function createOperationAttemptController<TDraft, TResult>(
     stage: SealedOperationAttempt,
     now: number,
   ): Promise<void> {
+    if (stage.lastErrorCode === "LEGACY_CONTRACT") {
+      throw new OperationRetryBlockedError("REQUIRES_NEW_KEY", stage.lastErrorMessage ?? "Comprueba el envío anterior antes de preparar otro.");
+    }
     if (stage.status !== "succeeded" && isAttemptWindowExpired(stage, now)) {
       const expiredStage = markAttemptExpired(stage);
       currentRecord = await persistBestEffortAfterProgress(
@@ -1139,7 +1145,23 @@ export function createOperationAttemptController<TDraft, TResult>(
         return null;
       }
       const now = getNow();
-      const restoredStages = stored.stages.map((stage) => {
+      const restoredStages = stored.stages.map((stage, index) => {
+        const legacy = index === stored.currentStageIndex && stage.status !== "succeeded" && !stage.contractVersion
+          ? config.reviewLegacyAttempt?.(stage) : null;
+        if (legacy) {
+          const knownUnapplied = legacy === "unapplied" || stage.firstSentAt === null ||
+            (stage.status === "pre_commit_rejected" && !stage.possibleWriteApplied);
+          const sentStatus = legacy === "edit" ? "precondition_conflict" : "requires_new_key";
+          return Object.freeze({
+            ...stage,
+            status: knownUnapplied ? "pre_commit_rejected" : sentStatus,
+            possibleWriteApplied: !knownUnapplied,
+            lastErrorCode: "LEGACY_CONTRACT",
+            lastErrorMessage: knownUnapplied
+              ? "Conservamos el borrador. Al guardar, prepararemos un envío con el contrato actual."
+              : "Esta solicitud se envió con un contrato anterior. Comprueba si se guardó antes de preparar otro envío.",
+          });
+        }
         if (stage.status !== "succeeded" && isAttemptWindowExpired(stage, now)) {
           return markAttemptExpired(stage);
         }

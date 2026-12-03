@@ -16,7 +16,7 @@ async function fillRecipe(page: Page, name: string) {
 
 test.beforeEach(async ({ context }) => {
   await context.route("**/api/v1/menu/recipes?*", route => route.fulfill({ json: { data: [], meta } }));
-  await context.route("**/api/v1/items*", route => route.fulfill({ json: { items: [{ id: "i1", name: "Harina", unit: "kg" }], total: 1, page: 1, limit: 20, totalPages: 1 } }));
+  await context.route("**/items*", route => route.fulfill({ json: { items: [{ id: "i1", name: "Harina", unit: "kg" }], total: 1, page: 1, limit: 20, totalPages: 1 } }));
   await context.route("**/api/v1/menu/categories?*", route => route.fulfill({ json: { data: [], meta } }));
   await context.route("**/api/v1/menu/entries?*", route => route.fulfill({ json: { data: [], meta } }));
 });
@@ -114,7 +114,7 @@ test("RV04: F5 durante una carga incierta conserva bytes y clave sin enviar auto
 test("RV07: una receta confirmada conserva la edición posterior y su versión después de F5", async ({ page, context }) => {
   let posts = 0;
   const patches: { body: { name: string }; version: string }[] = [];
-  let original: { name: string; description: string; instructions: string; supplies: unknown[] };
+  let original: { name: string; description: string; instructions: string; ingredients: unknown[] };
   await context.route("**/api/v1/menu/recipes", async route => {
     posts += 1;
     original = route.request().postDataJSON();

@@ -20,7 +20,7 @@ test("creates and deletes an offer updating catalog offerCount within cache TTL 
     id: "rec-1",
     name: "Receta Hamburguesa",
     description: "Preparación base",
-    supplies: [],
+    ingredients: [],
   };
 
   const createdOffer = {
@@ -248,7 +248,7 @@ test("manages single-dialog Escape steps preserving option draft and restoring f
     id: "rec-1",
     name: "Receta Hamburguesa",
     description: "Preparación base",
-    supplies: [],
+    ingredients: [],
   };
 
   await page.route("**/api/v1/menu/categories?*", (route) =>

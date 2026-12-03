@@ -27,6 +27,7 @@ export interface OfferCommercialInfoProps {
   imageValidating: boolean;
   canChangeStatus?: boolean;
   canUploadImage?: boolean;
+  canEditDetails?: boolean;
   fieldErrors?: { presentationTag?: string; basePrice?: string; image?: string };
   disabled?: boolean;
 }
@@ -140,6 +141,7 @@ export function OfferCommercialInfo({
   imageValidating,
   canChangeStatus = true,
   canUploadImage = true,
+  canEditDetails = true,
   fieldErrors = {},
   disabled = false,
 }: Readonly<OfferCommercialInfoProps>) {
@@ -198,7 +200,7 @@ export function OfferCommercialInfo({
               aria-required="true"
               aria-invalid={Boolean(fieldErrors.presentationTag)}
               aria-describedby={fieldErrors.presentationTag ? "offer-tag-error" : undefined}
-              disabled={disabled}
+              disabled={disabled || !canEditDetails}
             />}
             {fieldErrors.presentationTag && <p id="offer-tag-error" className="field-error">{fieldErrors.presentationTag}</p>}
             <p className="field-hint">
@@ -217,7 +219,7 @@ export function OfferCommercialInfo({
                 onChange={(e) => onBasePriceChange(e.target.value)}
                 placeholder="0.00"
                 required
-                disabled={disabled}
+                disabled={disabled || !canEditDetails}
                 aria-invalid={Boolean(fieldErrors.basePrice)}
                 aria-describedby={[formattedPrice !== null && "offer-price-preview", "offer-price-help", fieldErrors.basePrice && "offer-price-error"].filter(Boolean).join(" ")}
                 aria-details={roundedPreview ? "offer-price-exact" : undefined}

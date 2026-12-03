@@ -23,6 +23,7 @@ import type {
   VersionedResource,
 } from "../../application/catalog";
 import { InventoryPage } from "../inventory/InventoryPage";
+import { CatalogImageChangedError, replaceCatalogImage } from "../../application/replaceCatalogImage";
 import { invalidateCatalogEntries } from "../../application/catalogCache";
 import { deriveOfferAvailability, deriveSlotAvailability } from "../../application/availability";
 import {
@@ -212,7 +213,7 @@ function offerSaveBlockerMessage({
   confirmedImageId,
   imageValidating,
 }: Readonly<OfferSaveBlockerContext>): string | null {
-  if (pending && pending.status !== "succeeded" && isAttemptWindowExpired(pending)) {
+  if (pending && pending.lastErrorCode !== "LEGACY_CONTRACT" && pending.status !== "succeeded" && isAttemptWindowExpired(pending)) {
     return "La ventana de recuperación de 24 horas expiró. Revisa la oferta actual antes de iniciar otra operación.";
   }
   if (pending?.status === "requires_new_key" && !newOperationAuthorized) {
@@ -273,33 +274,55 @@ function buildCreateDraft(presentationTag: string, basePrice: number, slots: Slo
       slots: slots.map((s) => ({
         name: s.name,
         quantity: s.quantity,
-        course: s.course,
+        ...(s.course ? { course: s.course } : {}),
         options: s.options.map(option => optionRequest(option, "create")),
       })),
     },
   };
 }
 
-function buildUpdateDraft(
-  presentationTag: string,
-  basePrice: number,
-  status: OfferStatus,
-  slots: SlotDraft[],
-): OfferUpdateDraft {
-  return {
-    presentationTag: presentationTag.trim(),
-    basePrice,
-    status,
-    composition: {
-      slots: slots.map((s) => ({
-        slotId: s.slotId,
-        name: s.name,
-        quantity: s.quantity,
-        course: s.course,
-        options: s.options.map(option => optionRequest(option, "update")),
-      })),
-    },
-  };
+function buildUpdateDraft(draft: OfferFormDraftState, baseline: OfferFormDraftState): OfferUpdateDraft {
+  const update: OfferUpdateDraft = {};
+  const presentationTag = draft.presentationTag.trim();
+  if (presentationTag !== baseline.presentationTag.trim()) update.presentationTag = presentationTag;
+  if (Number(draft.basePrice) !== Number(baseline.basePrice)) update.basePrice = Number(draft.basePrice);
+  if (draft.desiredStatus !== baseline.desiredStatus) update.status = draft.desiredStatus;
+
+  const previousSlots = new Map(baseline.slots.map(slot => [slot.slotId, slot]));
+  const newSlots = draft.slots.map(slot => {
+    const previous = slot.slotId ? previousSlots.get(slot.slotId) : undefined;
+    const previousOptions = new Map(previous?.options.map(option => [option.optionId, option]));
+    const optionsChanged = slot.options.length !== previous?.options.length || slot.options.some((option, index) => {
+      const old = previous?.options[index];
+      return !old || old.optionId !== option.optionId || !sameDraft(optionRequest(option, "update"), optionRequest(old, "update"));
+    });
+    return {
+      ...(slot.slotId ? { slotId: slot.slotId } : {}),
+      ...(slot.name !== previous?.name ? { name: slot.name } : {}),
+      ...(slot.quantity !== previous?.quantity ? { quantity: slot.quantity } : {}),
+      ...((slot.course ?? null) !== (previous?.course ?? null) ? { course: slot.course } : {}),
+      ...(optionsChanged ? { options: slot.options.map(option => {
+        const old = option.optionId ? previousOptions.get(option.optionId) : undefined;
+        const body = optionRequest(option, "update");
+        if (!old || !body.optionId) return body;
+        const { displayName, status, ...source } = body;
+        const renamed = displayName !== old.displayName;
+        const changedStatus = status !== old.status;
+        if (source.sourceType === "INVENTORY_ITEM") {
+          const { inventoryItemId, quantity, ...identity } = source;
+          return { ...identity, ...(renamed ? { displayName } : {}), ...(changedStatus ? { status } : {}),
+            ...(inventoryItemId !== old.inventoryItemId ? { inventoryItemId } : {}),
+            ...(quantity !== old.quantity ? { quantity } : {}) };
+        }
+        return { ...source, ...(renamed ? { displayName } : {}), ...(changedStatus ? { status } : {}) };
+      }) } : {}),
+    };
+  });
+  if (newSlots.length !== baseline.slots.length ||
+      newSlots.some((slot, index) => slot.slotId !== baseline.slots[index]?.slotId || Object.keys(slot).length > 1)) {
+    update.composition = { slots: newSlots };
+  }
+  return update;
 }
 
 function httpStatus(error: unknown): number | undefined {
@@ -321,6 +344,8 @@ export type OfferFormRepository = Pick<
   | "uploadImage"
   | "createOffer"
   | "updateOffer"
+  | "getMenuImage"
+  | "replaceMenuImage"
   | "listRecipes"
   | "getRecipe"
   | "createRecipe"
@@ -517,6 +542,7 @@ function OfferFormPageContent({
 }: Readonly<OfferFormPageProps>) {
   const canChangeStatus = usePermission("menu:offers:status");
   const canUploadImage = usePermission("menu:images:write");
+  const canEditDetails = usePermission("menu:offers:write");
   const [fallbackStorage] = useState(createIndexedDbPendingOperationStorage);
   const storage = providedStorage ?? fallbackStorage;
   const { entryId = "", offerId } = useParams();
@@ -728,7 +754,12 @@ function OfferFormPageContent({
           imageFile: selectedFileRef.current ?? undefined,
         },
         retainConfirmedResult: true,
-        getImageFile: () => selectedFileRef.current,
+        reviewLegacyAttempt: attempt => {
+          if (attempt.operationKind === "offer.patch") return "edit";
+          if (attempt.operationKind === "offer.create") return "create";
+          return offerId && attempt.operationKind === "image.upload" ? "unapplied" : null;
+        },
+        getImageFile: () => offerId || confirmedOfferIdRef.current ? null : selectedFileRef.current,
         executeImageUpload: async (attempt) => {
           if (attempt.payload.kind !== "multipart-file") throw new Error("Se requiere una imagen sellada.");
           const p = attempt.payload;
@@ -762,19 +793,7 @@ function OfferFormPageContent({
               now,
             };
           } else {
-            let effStatus: OfferStatus = "INACTIVE";
-            const hasActive = slotsWithIds.some((s) =>
-              s.options.some((o) => o.status === "ACTIVE"),
-            );
-            if (currentDraft.desiredStatus === "ACTIVE" && hasActive) {
-              effStatus = "ACTIVE";
-            }
-            const updateDraft = buildUpdateDraft(
-              currentDraft.presentationTag,
-              priceNumber,
-              effStatus,
-              slotsWithIds,
-            );
+            const updateDraft = buildUpdateDraft({ ...currentDraft, slots: slotsWithIds }, baseDraft.current);
             return {
               operationKind: "offer.patch",
               method: "PATCH",
@@ -812,7 +831,6 @@ function OfferFormPageContent({
               sealedDraft,
               etag,
               attempt.idempotencyKey,
-              confirmedImageId || undefined,
             );
           }
         },
@@ -879,14 +897,21 @@ function OfferFormPageContent({
         }
         if (offerData) {
           setConfirmedOfferAvailable(offerData.data.isAvailable);
+          setExistingImage(offerData.data.image);
+          if (controllerRef.current?.getCurrentAttempt()?.status !== "succeeded") {
+            baseDraft.current = {
+              presentationTag: offerData.data.presentationTag,
+              basePrice: String(offerData.data.basePrice),
+              desiredStatus: offerData.data.status,
+              slots: mapOfferDetailToSlots(offerData.data),
+            };
+          }
         }
         if (offerData && !restoredFromStorageRef.current) {
           openingEtagRef.current = offerData.etag;
-          baseDraft.current = { presentationTag: offerData.data.presentationTag || "", basePrice: String(offerData.data.basePrice ?? ""), desiredStatus: offerData.data.status, slots: mapOfferDetailToSlots(offerData.data) };
           setPresentationTag(offerData.data.presentationTag || "");
           setBasePrice(String(offerData.data.basePrice ?? ""));
           setDesiredStatus(offerData.data.status);
-          setExistingImage(offerData.data.image);
           setSlots(ensureSlotLocalIds(mapOfferDetailToSlots(offerData.data)));
         }
       })
@@ -972,7 +997,8 @@ function OfferFormPageContent({
 
   const currentAttempt = controllerRef.current?.getCurrentAttempt() ?? null;
   const retryEligibility = useRetryEligibility(currentAttempt);
-  const recoveryExpired = Boolean(currentAttempt && currentAttempt.status !== "succeeded" && isAttemptWindowExpired(currentAttempt));
+  const recoveryExpired = Boolean(currentAttempt && currentAttempt.lastErrorCode !== "LEGACY_CONTRACT" &&
+    currentAttempt.status !== "succeeded" && isAttemptWindowExpired(currentAttempt));
   const requiresNewOperation = currentAttempt?.status === "requires_new_key" && !newOperationAuthorized;
 
   useEffect(() => {
@@ -1290,6 +1316,53 @@ function OfferFormPageContent({
     await finishNavigation(receipt);
   }
 
+  async function saveOfferImage(
+    controller: OperationAttemptController<OfferFormDraftState, MenuOfferDetail>,
+    original: MenuImage | null | undefined,
+    file: File,
+  ) {
+    const isCurrent = () => isCurrentController(controller);
+    try {
+      const image = await replaceCatalogImage(repository, original, file, isCurrent);
+      if (!isCurrent()) return;
+      setExistingImage(image);
+      if (selectedFileRef.current === file) {
+        setSelectedFile(null);
+        selectedFileRef.current = null;
+      }
+      invalidateCatalogEntries(repository);
+    } catch (error) {
+      if (error instanceof CatalogImageChangedError && isCurrent()) {
+        setExistingImage(error.image);
+        setPreviewUrl("");
+      }
+      throw error;
+    }
+  }
+
+  async function completeConfirmedImage(
+    controller: OperationAttemptController<OfferFormDraftState, MenuOfferDetail>,
+    original: MenuImage | null,
+    replacement: File,
+    restoredOnly: boolean,
+  ) {
+    const notice = "Los datos de la oferta se guardaron. El reemplazo de imagen sigue pendiente.";
+    if (restoredOnly) {
+      setSavedNotice(notice);
+      return false;
+    }
+    try {
+      await saveOfferImage(controller, original, replacement);
+      return isCurrentController(controller);
+    } catch (error) {
+      if (isCurrentController(controller)) {
+        setSavedNotice(notice);
+        setFormError(extractStructuredErrorMessage(error));
+      }
+      return false;
+    }
+  }
+
   async function handleConfirmedResult(attemptResult: OperationExecutionResult<OfferFormDraftState, MenuOfferDetail>, restoredOnly = false) {
     const controller = controllerRef.current;
     if (!controller || !isCurrentController(controller)) return;
@@ -1300,6 +1373,7 @@ function OfferFormPageContent({
     confirmedOfferIdRef.current = result.id;
     setConfirmedOfferId(result.id);
     setConfirmedOfferAvailable(result.isAvailable);
+    setExistingImage(result.image);
     setUncertainStage(null);
     confirmedImageIdRef.current = attemptResult.record.confirmedImageId;
     invalidateCatalogEntries(repository);
@@ -1316,6 +1390,10 @@ function OfferFormPageContent({
       await preservePostSubmissionDraft(controller, current, confirmedSlots, result);
       return;
     }
+    if (isStrongEtag(result.etag)) openingEtagRef.current = result.etag;
+    const replacement = attemptResult.record.stages[attemptResult.record.currentStageIndex]?.operationKind === "offer.patch"
+      ? sent?.imageFile : undefined;
+    if (replacement && !await completeConfirmedImage(controller, result.image, replacement, restoredOnly)) return;
     await finishConfirmedOffer(attemptResult, controller, result, restoredOnly);
   }
 
@@ -1330,6 +1408,56 @@ function OfferFormPageContent({
     } else {
       setUncertainStage(null);
     }
+  }
+
+  function shouldSaveImageOnly(recovering: boolean, pending: SealedOperationAttempt | null) {
+    if (!isEditing || recovering) return false;
+    if (pending && !["succeeded", "pre_commit_rejected", "precondition_conflict"].includes(pending.status)) return false;
+    return Object.keys(buildUpdateDraft(draftRef.current, baseDraft.current)).length === 0;
+  }
+
+  async function saveImageOnly(controller: OperationAttemptController<OfferFormDraftState, MenuOfferDetail>,
+    pending: SealedOperationAttempt | null) {
+    if (!selectedFile) return false;
+    await saveOfferImage(controller, existingImage, selectedFile);
+    if (!isCurrentController(controller)) return false;
+    setSavedNotice("La imagen de la oferta se reemplazó.");
+    if (pending?.status !== "succeeded") return false;
+    await controller.abandonFlow();
+    return true;
+  }
+
+  function showSaveValidation(message: string) {
+    setValidationAttempted(true);
+    setFormError(message);
+    requestAnimationFrame(() => {
+      const target = formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]:not(input[type="file"])')
+        ?? formRef.current?.querySelector<HTMLElement>("#offer-form-error");
+      target?.focus({ preventScroll: true });
+      target?.scrollIntoView?.({ block: "center" });
+    });
+  }
+
+  async function sendOfferChanges(
+    controller: OperationAttemptController<OfferFormDraftState, MenuOfferDetail>,
+    pending: SealedOperationAttempt | null,
+    recovering: boolean,
+  ) {
+    if (!canEditDetails) {
+      setFormError("Tu permiso permite reemplazar la imagen. Para guardar otros cambios necesitas permiso de edición de ofertas.");
+      return;
+    }
+    await controller.updateEditableDraft(draftRef.current);
+    if (needsNewOfferAttempt(pending, newOperationAuthorized)) {
+      await controller.startNewAttemptFromEditableDraft({ ifMatch: openingEtagRef.current,
+        confirmExpiredWindow: pending?.lastErrorCode === "LEGACY_CONTRACT",
+        preserveConfirmedImage: !selectedFile || selectedFile === controller.getRecord()?.submittedDraft?.imageFile });
+      setNewOperationAuthorized(false);
+    }
+    const result = recovering ? await controller.retryPending() : await controller.submit();
+    if (!isCurrentController(controller)) return;
+    if (result.status === "succeeded") await handleConfirmedResult(result);
+    else handleAttemptFailure(controller);
   }
 
   async function executeSave(action: "submit" | "retry") {
@@ -1349,35 +1477,28 @@ function OfferFormPageContent({
       imageValidating,
     });
     if (blockerMessage) {
-      setValidationAttempted(true);
-      setFormError(blockerMessage);
-      requestAnimationFrame(() => {
-        const target = formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]:not(input[type="file"])')
-          ?? formRef.current?.querySelector<HTMLElement>("#offer-form-error");
-        target?.focus({ preventScroll: true });
-        target?.scrollIntoView?.({ block: "center" });
-      });
+      showSaveValidation(blockerMessage);
       return;
     }
     const recovering = action === "retry" || pending?.status === "uncertain" || pending?.status === "conflict_in_progress";
     isSubmittingRef.current = true;
     setSaving(true);
     setFormError("");
+    let resetController = false;
     try {
-      await controller.updateEditableDraft(draftRef.current);
-      if (needsNewOfferAttempt(pending, newOperationAuthorized)) {
-        await controller.startNewAttemptFromEditableDraft({ ifMatch: openingEtagRef.current,
-          preserveConfirmedImage: selectedFile === controller.getRecord()?.submittedDraft?.imageFile });
-        setNewOperationAuthorized(false);
+      if (shouldSaveImageOnly(recovering, pending)) {
+        resetController = await saveImageOnly(controller, pending);
+        return;
       }
-      const result = recovering ? await controller.retryPending() : await controller.submit();
-      if (!isCurrentController(controller)) return;
-      if (result.status === "succeeded") await handleConfirmedResult(result);
-      else handleAttemptFailure(controller);
+      await sendOfferChanges(controller, pending, recovering);
     } catch (err) {
       if (isCurrentController(controller)) setFormError(extractStructuredErrorMessage(err));
     } finally {
-      if (isCurrentController(controller)) { isSubmittingRef.current = false; setSaving(false); }
+      if (isCurrentController(controller)) {
+        isSubmittingRef.current = false;
+        setSaving(false);
+        if (resetController) controllerRef.current = null;
+      }
     }
   }
 
@@ -1389,10 +1510,44 @@ function OfferFormPageContent({
 
   function handleManualRetry() { return executeSave("retry"); }
 
-  function handleStartNewOperation() {
-    const attempt = controllerRef.current?.getCurrentAttempt();
-    if (!recoveryReady || saving || reviewLoading || isSubmittingRef.current ||
-      attempt?.status !== "requires_new_key" || isAttemptWindowExpired(attempt)) return;
+  async function verifyPreviousCreation(controller: OperationAttemptController<OfferFormDraftState, MenuOfferDetail>) {
+    const record = controller.getRecord();
+    const submitted = record?.submittedDraft;
+    if (!repository.listOffers || !submitted) {
+      setSavedNotice("Consulta las ofertas de la entrada antes de preparar otro envío.");
+      return false;
+    }
+    setReviewLoading(true);
+    try {
+      let page = 1;
+      for (;;) {
+        const candidates = await repository.listOffers(entryId, page, 100);
+        if (!isCurrentController(controller)) return false;
+        const matching = candidates.data.some(offer => offer.image?.id === record.confirmedImageId ||
+          (offer.presentationTag === submitted.presentationTag.trim() && offer.basePrice === Number(submitted.basePrice)));
+        if (matching) {
+          setSavedNotice("Encontramos una oferta que coincide con el envío anterior. Revisa las ofertas de esta entrada antes de crear otra.");
+          return false;
+        }
+        if (page >= candidates.meta.totalPages) return true;
+        page++;
+      }
+    } catch (error) {
+      if (isCurrentController(controller)) setSavedNotice(toSpanishErrorMessage(error, "No se pudo comprobar si se guardó la oferta anterior."));
+      return false;
+    } finally {
+      if (isCurrentController(controller)) setReviewLoading(false);
+    }
+  }
+
+  async function handleStartNewOperation() {
+    const controller = controllerRef.current;
+    const attempt = controller?.getCurrentAttempt();
+    if (!controller || !recoveryReady || saving || reviewLoading || isSubmittingRef.current ||
+      attempt?.status !== "requires_new_key") return;
+    if (attempt.lastErrorCode === "LEGACY_CONTRACT") {
+      if (!await verifyPreviousCreation(controller)) return;
+    } else if (isAttemptWindowExpired(attempt)) return;
     // Authorization is explicit; sealing waits for Save so later edits are included.
     setNewOperationAuthorized(true);
     setUncertainStage(null);
@@ -1400,9 +1555,14 @@ function OfferFormPageContent({
     setSavedNotice("Nueva operación preparada. Pulsa Guardar oferta para enviar tus cambios.");
   }
 
+  const idleSubmitLabel = isEditing && selectedFile ? "Reemplazar imagen" : "Guardar oferta";
   const guard = useEditGuard({
     get dirty() { return !exitSucceeded.current && !sameDraft(draftRef.current, baseDraft.current); },
-    get blocked() { return !exitSucceeded.current && (saving || isSubmittingRef.current || uncertainStage !== null || Boolean(controllerRef.current?.getCurrentAttempt()?.possibleWriteApplied && controllerRef.current.getCurrentAttempt()?.status !== "succeeded")); },
+    get blocked() {
+      const attempt = controllerRef.current?.getCurrentAttempt();
+      return !exitSucceeded.current && (saving || reviewLoading || isSubmittingRef.current || uncertainStage !== null ||
+        Boolean(attempt?.possibleWriteApplied && attempt.status !== "succeeded" && attempt.lastErrorCode !== "LEGACY_CONTRACT"));
+    },
   }, abandonEditor);
 
   function abandonEditor() {
@@ -1410,7 +1570,7 @@ function OfferFormPageContent({
     imageValidationId.current += 1;
     const controller = controllerRef.current;
     controller?.detachForReload();
-    void controller?.abandonFlow().catch(() => {});
+    if (controller?.getCurrentAttempt()?.lastErrorCode !== "LEGACY_CONTRACT") void controller?.abandonFlow().catch(() => {});
   }
 
   async function handleReviewCurrentOffer() {
@@ -1435,6 +1595,21 @@ function OfferFormPageContent({
     const controller = controllerRef.current;
     const pending = controller?.getCurrentAttempt();
     const reviewedSlots = ensureSlotLocalIds(mapOfferDetailToSlots(reviewedOffer.data));
+    if (pending?.lastErrorCode === "LEGACY_CONTRACT") {
+      openingEtagRef.current = reviewedOffer.etag;
+      baseDraft.current = {
+        presentationTag: reviewedOffer.data.presentationTag,
+        basePrice: String(reviewedOffer.data.basePrice),
+        desiredStatus: reviewedOffer.data.status,
+        slots: reviewedSlots,
+      };
+      setExistingImage(reviewedOffer.data.image);
+      setConflictNotice("");
+      setReviewedOffer(null);
+      setFormError("");
+      setSavedNotice("Se comprobó la versión vigente. Revisa tu borrador antes de guardarlo.");
+      return;
+    }
     if (controller && pending && pending.status !== "succeeded" && isAttemptWindowExpired(pending)) {
       setReviewLoading(true);
       try {
@@ -1585,8 +1760,9 @@ function OfferFormPageContent({
               onDropImage={handleDropImage}
               imageError={imageError}
               imageValidating={imageValidating}
-              canChangeStatus={canChangeStatus}
+              canChangeStatus={canChangeStatus && canEditDetails}
               canUploadImage={canUploadImage}
+              canEditDetails={canEditDetails}
               fieldErrors={commercialFieldErrors}
               disabled={loading || saving || exitSucceeded.current}
             />
@@ -1605,19 +1781,23 @@ function OfferFormPageContent({
               onMoveOption={handleMoveOption}
               canChangeStatus={canChangeStatus}
               onCopyComposition={canCopyComposition ? () => setCopyOverlayOpen(true) : undefined}
-              disabled={loading || saving || exitSucceeded.current}
+              disabled={loading || saving || exitSucceeded.current || !canEditDetails}
             />
 
             <footer ref={actionsRef} className="offer-form__actions">
               <Link to={returnTo} state={{ returnTo: catalogReturnTo }} className="button button--secondary">
                 Cancelar
               </Link>
+              {isEditing && selectedFile && !sameDraft(
+                { presentationTag, basePrice, desiredStatus, slots },
+                { ...baseDraft.current, imageFile: undefined },
+              ) && <small>También se guardarán los demás cambios del formulario.</small>}
               <button
                 type="submit"
                 className="button button--primary"
-                disabled={loading || exitSucceeded.current || !recoveryReady || saving || reviewLoading || requiresNewOperation || recoveryExpired || imageValidating || isSubmittingRef.current || Boolean(conflictNotice) || Boolean(ambiguousNotice)}
+                disabled={loading || exitSucceeded.current || !recoveryReady || saving || reviewLoading || requiresNewOperation || recoveryExpired || imageValidating || (!canEditDetails && !selectedFile) || isSubmittingRef.current || Boolean(conflictNotice) || Boolean(ambiguousNotice)}
               >
-                {saving ? "Guardando…" : "Guardar oferta"}
+                {saving ? "Guardando…" : idleSubmitLabel}
               </button>
             </footer>
           </form>
@@ -1697,7 +1877,9 @@ function OfferFormPageContent({
 
 
 export function OfferFormPage(props: Readonly<OfferFormPageProps>) {
+  const { offerId } = useParams();
   const canWrite = usePermission("menu:offers:write");
-  return canWrite ? <OfferFormPageContent {...props} /> : <AccessDeniedPage />;
+  const canReplaceImage = usePermission("menu:images:write");
+  return canWrite || (offerId && canReplaceImage) ? <OfferFormPageContent {...props} /> : <AccessDeniedPage />;
 }
 

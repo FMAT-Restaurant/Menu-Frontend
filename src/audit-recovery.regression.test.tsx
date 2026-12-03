@@ -17,6 +17,7 @@ const entry = { id: 'e1', brandName: 'Entrada', description: 'Descripción', sta
 const offer = { id: 'o1', entryId: 'e1', presentationTag: 'Original', basePrice: 100, status: 'ACTIVE', image: null,
   composition: { slots: [{ slotId: 's1', name: 'Principal', quantity: 1, course: null,
     options: [{ optionId: 'op1', sourceType: 'RECIPE', recipeId: 'r1', displayName: 'Receta', status: 'ACTIVE' }] }] } };
+const offerImage = { id: 'offer-image', url: 'https://example.com/offer.png' };
 const recipe = { id: 'r1', name: 'Receta', description: 'Descripción', instructions: 'Instrucciones v1', supplies: [{ inventoryItemId: 'i1', quantity: 1, inventoryItem: { id: 'i1', name: 'Harina', unit: 'kg' } }] };
 const meta = { page: 1, pageSize: 50, total: 1, totalPages: 1 };
 const timeout = Object.assign(new Error('timeout'), { code: 'ECONNABORTED' });
@@ -24,6 +25,8 @@ function storage() { return createIndexedDbPendingOperationStorage({ idbFactory:
 function repo() {
   return { getEntry: jest.fn().mockResolvedValue(entry), getOffer: jest.fn().mockResolvedValue({ data: offer, etag: '"v1"' }),
     listCategories: jest.fn().mockResolvedValue([]), uploadImage: jest.fn().mockResolvedValue('img'), uploadEntryImage: jest.fn().mockResolvedValue('img'),
+    getMenuImage: jest.fn().mockResolvedValue({ data: offerImage, etag: '"image-v1"' }),
+    replaceMenuImage: jest.fn().mockResolvedValue(offerImage),
     createEntry: jest.fn().mockResolvedValue(entry), updateEntry: jest.fn().mockResolvedValue(entry),
     createOffer: jest.fn().mockResolvedValue(offer), updateOffer: jest.fn().mockResolvedValue(offer),
     listRecipes: jest.fn().mockResolvedValue({ data: [recipe], meta }), getRecipe: jest.fn().mockResolvedValue({ data: recipe, etag: '"r1"' }),
@@ -46,6 +49,7 @@ async function initialOfferFailure(r: ReturnType<typeof repo>, s: ReturnType<typ
   r.updateOffer.mockRejectedValueOnce(timeout);
   const view = mountOffer(r, s);
   await screen.findByDisplayValue('Original');
+  fireEvent.change(screen.getByLabelText('Etiqueta de presentación'), { target: { value: 'Envío inicial' } });
   fireEvent.click(screen.getByRole('button', { name: 'Guardar oferta' }));
   await screen.findByRole('button', { name: 'Reintentar' });
   return view;
@@ -75,31 +79,36 @@ test('oferta: cambiar imagen no reemplaza la clave del PATCH incierto', async ()
   await initialOfferFailure(r, s);
   const firstKey = r.updateOffer.mock.calls[0][3];
   fireEvent.change(document.querySelector('#offer-image-input')!, { target: { files: [new File(['bytes'], 'nueva.png', { type: 'image/png' })] } });
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Guardar oferta' })).toBeEnabled());
-  fireEvent.click(screen.getByRole('button', { name: 'Guardar oferta' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Reemplazar imagen' })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: 'Reemplazar imagen' }));
   await waitFor(() => expect(r.updateOffer).toHaveBeenCalledTimes(2));
   expect(r.updateOffer.mock.calls[1][3]).toBe(firstKey);
+  expect(r.updateOffer.mock.calls[1][1]).toEqual({ presentationTag: 'Envío inicial' });
+  expect(r.replaceMenuImage).not.toHaveBeenCalled();
 });
 
-test('oferta: desmontar durante upload detiene el PATCH posterior', async () => {
+test('oferta: desmontar durante la lectura de la imagen cancela el PUT posterior', async () => {
   const r = repo(); const s = storage();
-  let resolveUpload!: (id: string) => void;
-  r.uploadEntryImage.mockImplementation(() => new Promise(resolve => { resolveUpload = resolve; }));
+  r.getOffer.mockResolvedValue({ data: { ...offer, image: offerImage }, etag: '"v1"' });
+  let resolveMetadata!: (value: { data: typeof offerImage; etag: string }) => void;
+  r.getMenuImage.mockImplementation(() => new Promise(resolve => { resolveMetadata = resolve; }));
   const view = mountOffer(r, s);
   await screen.findByDisplayValue('Original');
   fireEvent.change(document.querySelector('#offer-image-input')!, { target: { files: [new File(['bytes'], 'nueva.png', { type: 'image/png' })] } });
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Guardar oferta' })).toBeEnabled());
-  fireEvent.click(screen.getByRole('button', { name: 'Guardar oferta' }));
-  await waitFor(() => expect(r.uploadEntryImage).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Reemplazar imagen' })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: 'Reemplazar imagen' }));
+  await waitFor(() => expect(r.getMenuImage).toHaveBeenCalledTimes(1));
   view.unmount();
-  await act(async () => { resolveUpload('img'); });
+  await act(async () => { resolveMetadata({ data: offerImage, etag: '"image-v1"' }); });
+  expect(r.replaceMenuImage).not.toHaveBeenCalled();
   expect(r.updateOffer).not.toHaveBeenCalled();
 });
 
 test('oferta: Retry-After habilita Reintentar al cumplirse el plazo', async () => {
   const r = repo(); const s = storage();
-  r.updateOffer.mockRejectedValueOnce({ response: { status: 409, headers: { 'retry-after': '1' }, data: { error: { code: 'CONFLICT', message: 'En progreso', details: { code: 'IDEMPOTENCY_IN_PROGRESS' } } } } });
+  r.updateOffer.mockRejectedValueOnce({ response: { status: 409, headers: { 'retry-after': '1' }, data: { error: { message: 'En progreso', details: { code: 'IDEMPOTENCY_IN_PROGRESS' } } } } });
   mountOffer(r, s); await screen.findByDisplayValue('Original');
+  fireEvent.change(screen.getByLabelText('Etiqueta de presentación'), { target: { value: 'Envío inicial' } });
   fireEvent.click(screen.getByRole('button', { name: 'Guardar oferta' }));
   const retry = await screen.findByRole('button', { name: 'Reintentar' });
   await waitFor(() => expect(retry).toBeEnabled(), { timeout: 2200 });
@@ -158,6 +167,7 @@ test('oferta: corregir datos después de un 422 envía la corrección con otra c
   const r = repo(); const s = storage();
   r.updateOffer.mockRejectedValueOnce({ response: { status: 422, data: { error: { code: 'VALIDATION_ERROR', message: 'Etiqueta rechazada' } } } });
   mountOffer(r, s); await screen.findByDisplayValue('Original');
+  fireEvent.change(screen.getByLabelText('Etiqueta de presentación'), { target: { value: 'Etiqueta rechazada' } });
   fireEvent.click(screen.getByRole('button', { name: 'Guardar oferta' }));
   await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Etiqueta rechazada'));
   fireEvent.change(screen.getByLabelText('Etiqueta de presentación'), { target: { value: 'Corregida' } });
@@ -291,34 +301,38 @@ test('oferta: confirmar una asignación sólo consume esa intención y conserva 
 });
 
 
-test('oferta: una carga pendiente bloquea la salida y una respuesta tras desmontar no escribe ni pierde la recuperación', async () => {
+test('oferta: un guardado pendiente bloquea la salida y una respuesta tras desmontar no escribe ni pierde la recuperación', async () => {
   const r = repo(); const s = storage();
-  let resolveUpload!: (id: string) => void;
-  r.uploadEntryImage.mockImplementation(() => new Promise(resolve => { resolveUpload = resolve; }));
+  const opening = { ...offer, image: offerImage };
+  r.getOffer.mockResolvedValue({ data: opening, etag: '"v1"' });
+  let resolvePatch!: (saved: typeof opening) => void;
+  r.updateOffer.mockImplementation(() => new Promise(resolve => { resolvePatch = resolve; }));
   const view = mountOffer(r, s); await screen.findByDisplayValue('Original');
+  fireEvent.change(screen.getByLabelText('Etiqueta de presentación'), { target: { value: 'Nombre editado' } });
   fireEvent.change(document.querySelector('#offer-image-input')!, { target: { files: [new File(['bytes'], 'nueva.png', { type: 'image/png' })] } });
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Guardar oferta' })).toBeEnabled());
-  fireEvent.click(screen.getByRole('button', { name: 'Guardar oferta' }));
-  await waitFor(() => expect(r.uploadEntryImage).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Reemplazar imagen' })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: 'Reemplazar imagen' }));
+  await waitFor(() => expect(r.updateOffer).toHaveBeenCalledTimes(1));
   const pending = await s.getRecord(buildOfferUpdateScope('o1'));
   expect(pending).not.toBeNull();
   fireEvent.click(screen.getByRole('link', { name: 'Cancelar' }));
   expect(screen.queryByRole('heading', { name: 'Listado destino' })).not.toBeInTheDocument();
-  expect(screen.getByDisplayValue('Original')).toBeVisible();
+  expect(screen.getByDisplayValue('Nombre editado')).toBeVisible();
   expect(await s.getRecord(buildOfferUpdateScope('o1'))).not.toBeNull();
   view.unmount();
-  await act(async () => { resolveUpload('img'); });
+  await act(async () => { resolvePatch({ ...opening, presentationTag: 'Nombre editado' }); });
   const retained = await s.getRecord(buildOfferUpdateScope('o1'));
   expect(retained).not.toBeNull();
   expect(retained!.stages[0].idempotencyKey).toBe(pending!.stages[0].idempotencyKey);
-  expect(r.uploadEntryImage).toHaveBeenCalledTimes(1);
-  expect(r.updateOffer).not.toHaveBeenCalled();
+  expect(r.updateOffer).toHaveBeenCalledTimes(1);
+  expect(r.replaceMenuImage).not.toHaveBeenCalled();
 });
 
 test('oferta: recuperar con ETag confirmado permite otro guardado explícito sin exigir adopción de composición', async () => {
   const r = repo(); const s = storage();
   r.updateOffer.mockRejectedValueOnce(timeout).mockResolvedValueOnce({ ...offer, etag: '"confirmed"' });
   mountOffer(r, s); await screen.findByDisplayValue('Original');
+  fireEvent.change(screen.getByLabelText('Etiqueta de presentación'), { target: { value: 'Envío inicial' } });
   fireEvent.click(screen.getByRole('button', { name: 'Guardar oferta' }));
   await screen.findByRole('button', { name: 'Reintentar' });
   fireEvent.change(screen.getByLabelText('Etiqueta de presentación'), { target: { value: 'Borrador posterior' } });

@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 for (const closeMethod of ["cancel", "escape"]) {
   test(`issue 81 clears a referenced-recipe rejection on ${closeMethod}`, async ({ page }) => {
-    const recipe = { id: "recipe-1", name: "Receta de pastel", description: "Base de chocolate", supplies: [] };
+    const recipe = { id: "recipe-1", name: "Receta de pastel", description: "Base de chocolate", ingredients: [] };
     let deletes = 0;
     await page.route("**/api/v1/menu/recipes?*", route => {
       const data = new URL(route.request().url()).searchParams.get("q") ? [] : [recipe];

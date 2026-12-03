@@ -83,6 +83,9 @@ function CatalogFeedback(props: Readonly<CatalogFeedbackProps>) {
 
 function CatalogPageContent({ repository }: Readonly<{ repository: CatalogRepository }>) {
   const canWrite = usePermission("menu:entries:write");
+  const canChangeEntryStatus = usePermission("menu:entries:status");
+  const canReplaceEntryImage = usePermission("menu:images:write");
+  const canEditEntry = canWrite || canChangeEntryStatus || canReplaceEntryImage;
   const canReadOffers = usePermission("menu:offers:read");
   const canReadRecipes = usePermission("menu:recipes:read");
   const canReadCategories = usePermission("menu:categories:read");
@@ -425,7 +428,7 @@ function CatalogPageContent({ repository }: Readonly<{ repository: CatalogReposi
         <CatalogFilters search={draftSearch} onSearchChange={changeSearch} onSearch={submitSearch} advancedCount={advancedCount} categories={categories} categoryId={query.categoryId ?? ""} status={query.status ?? ""} hasFilters={hasFilters} onFilterChange={updateFilter} onClear={clearFilters} />
         <ToastNotification notification={notification} onDismiss={clearNotification} />
         <CatalogFeedback categoryError={categoryError} entryError={entryError} actionError={actionError} fetching={fetching} hasDisplayed={Boolean(shown)} busyId={busyId} needsReconcile={needsReconcile} dialogOpen={Boolean(entryToDelete)} onRetryCategories={retryCategories} onRetryEntries={retryEntries} />
-        <CatalogResults canWrite={canWrite} displayed={displayed} pageSize={query.pageSize} returnTo={returnTo} fetching={fetching} busy={actionsDisabled} olderResults={olderResults} hasFilters={hasFilters} onPageSize={(value) => updateFilter("pageSize", value)} onPage={changePage} onClear={clearFilters} onDelete={(entry) => { clearNotification(); setEntryToDelete(entry); }} />
+        <CatalogResults canWrite={canWrite} canEditEntry={canEditEntry} displayed={displayed} pageSize={query.pageSize} returnTo={returnTo} fetching={fetching} busy={actionsDisabled} olderResults={olderResults} hasFilters={hasFilters} onPageSize={(value) => updateFilter("pageSize", value)} onPage={changePage} onClear={clearFilters} onDelete={(entry) => { clearNotification(); setEntryToDelete(entry); }} />
         {entryToDelete && (
           <div className="dialog-backdrop">
             <dialog

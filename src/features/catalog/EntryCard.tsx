@@ -10,11 +10,12 @@ export interface EntryCardProps {
   entry: MenuEntry;
   busy: boolean;
   canWrite?: boolean;
+  canEditEntry?: boolean;
   returnTo: string;
   onDelete(entry: MenuEntry): void;
 }
 
-export function EntryCard({ entry, busy, canWrite = true, returnTo, onDelete }: Readonly<EntryCardProps>) {
+export function EntryCard({ entry, busy, canWrite = true, canEditEntry = canWrite, returnTo, onDelete }: Readonly<EntryCardProps>) {
   const source = entry.image?.thumbnailUrl || entry.image?.url;
   const [imageFailed, setImageFailed] = useState(false);
   useEffect(() => setImageFailed(false), [source]);
@@ -59,7 +60,7 @@ export function EntryCard({ entry, busy, canWrite = true, returnTo, onDelete }: 
         )}
         <div className="entry-card__actions">
           <Link className="button button--primary" data-return-key={`${returnKey}:offers`} to={`/entries/${encodedId}/offers`} state={{ returnTo }} aria-label={`Ver ofertas de ${entry.brandName}`} aria-disabled={busy} tabIndex={busy ? -1 : undefined} onClick={(event) => { if (busy) event.preventDefault(); }}>Ver ofertas</Link>
-          {canWrite && <Link className="button button--secondary" data-return-key={`${returnKey}:edit`} to={`/entries/${encodedId}/edit`} state={{ returnTo }} aria-disabled={busy} aria-label={`Editar ${entry.brandName}`} tabIndex={busy ? -1 : undefined} onClick={(event) => { if (busy) event.preventDefault(); }}>Editar</Link>}
+          {canEditEntry && <Link className="button button--secondary" data-return-key={`${returnKey}:edit`} to={`/entries/${encodedId}/edit`} state={{ returnTo }} aria-disabled={busy} aria-label={`Editar ${entry.brandName}`} tabIndex={busy ? -1 : undefined} onClick={(event) => { if (busy) event.preventDefault(); }}>Editar</Link>}
         </div>
         {canWrite && entry.status === "ARCHIVED" && <div className="entry-card__secondary-actions">
           <p className="entry-card__delete-help" id={deleteHelpId}>La eliminación es definitiva.</p>

@@ -65,7 +65,7 @@ test("UX11 browser back keeps entry image/categories and discards once to the ex
     return canvas.toDataURL("image/png").split(",")[1];
   }), "base64");
   await page.getByLabel("Archivo de imagen", { exact: true }).setInputFiles({ name: "borrador.png", mimeType: "image/png", buffer });
-  await expect(page.getByRole("button", { name: "Guardar cambios", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Reemplazar imagen", exact: true })).toBeEnabled();
   const image = page.getByRole("img", { name: "Vista previa de la imagen de la entrada", exact: true });
   await expect(page.locator("#entry-image-help")).toHaveText("borrador.png");
   const preview = await image.getAttribute("src");

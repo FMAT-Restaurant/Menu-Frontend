@@ -32,17 +32,20 @@ describe("option request validation (RV14 / D01)", () => {
     expect(() => optionRequest(changed, "update")).toThrow("tipo de contenido");
     expect(() => optionRequest({ ...changed, recipeId: undefined }, "update")).toThrow("tipo de contenido");
   });
-  test("inventory tuple is preserved verbatim and no quantity/unit are invented", () => {
-    expect(optionRequest(inventory, "update")).toEqual(inventory);
-    expect(optionRequest({ ...inventory, optionId: "option-2" }, "update")).toMatchObject({ optionId: "option-2", quantity: 2, unit: "lata" });
-    expect(optionRequest(inventory, "create")).toEqual({ sourceType: "INVENTORY_ITEM", displayName: "Refresco", inventoryItemId: "opaque-soda", quantity: 2, unit: "lata" });
+  test("inventory options keep the quantity and inactive status without putting the inventory unit on the wire", () => {
+    const expected = { sourceType: "INVENTORY_ITEM", displayName: "Refresco", inventoryItemId: "opaque-soda", quantity: 2, status: "INACTIVE" };
+    expect(optionRequest(inventory, "update")).toEqual(expected);
+    expect(optionRequest({ ...inventory, optionId: "option-2" }, "update")).toEqual({ ...expected, optionId: "option-2" });
+    expect(optionRequest(inventory, "create")).toEqual(expected);
   });
   test.each([NaN, Infinity, 0, -1, undefined])("rejects invalid inventory quantity %s before producing a request", quantity => {
     expect(validateOptionDraft({ ...inventory, quantity }, "update").valid).toBe(false);
     expect(() => optionRequest({ ...inventory, quantity }, "update")).toThrow();
   });
-  test.each([undefined, "", "   "])("rejects missing authoritative unit %s", unit => {
-    expect(() => optionRequest({ ...inventory, unit }, "update")).toThrow("unidad autoritativa");
+  test.each([undefined, "", "   "])("serializes the option when the editor has no inventory unit (%s)", unit => {
+    const request = optionRequest({ ...inventory, unit }, "update");
+    expect(request).toMatchObject({ quantity: 2, inventoryItemId: "opaque-soda" });
+    expect(request).not.toHaveProperty("unit");
   });
   test.each<Partial<OptionDraft>>([
     { sourceType: null }, { recipeId: undefined }, { recipeId: " " },

@@ -27,7 +27,7 @@ export function CopyCompositionOverlay({
     setError("");
 
     repository
-      .listOffers(undefined, 1, 100, controller.signal, excludeOfferId)
+      .listOffers(undefined, 1, 100, controller.signal, excludeOfferId, true)
       .then((page) => {
         if (!controller.signal.aborted) {
           const candidates = (page.data || []).filter((off) => off.id !== excludeOfferId);

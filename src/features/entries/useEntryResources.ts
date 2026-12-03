@@ -6,18 +6,19 @@ import { entryFailure, type EntryFailure } from "./entryError";
 
 export type EntryResourcesRepository = Pick<MenuRepository, "listCategories" | "getEntry">;
 
-export function useEntryResources(repository: EntryResourcesRepository, entryId: string | undefined, onLoaded: (entry: MenuEntryDetail) => void) {
+export function useEntryResources(repository: EntryResourcesRepository, entryId: string | undefined, onLoaded: (entry: MenuEntryDetail) => void, loadCategories = true) {
   const [entry, setEntry] = useState<MenuEntryDetail | null>(null);
   const [entryLoading, setEntryLoading] = useState(Boolean(entryId));
   const [entryLoadFailure, setEntryLoadFailure] = useState<EntryFailure | null>(null);
   const [categories, setCategories] = useState<MenuCategory[]>(() => previousCategories(repository) ?? []);
-  const [categoriesLoading, setCategoriesLoading] = useState(!cachedCategories(repository));
+  const [categoriesLoading, setCategoriesLoading] = useState(loadCategories && !cachedCategories(repository));
   const [categoriesError, setCategoriesError] = useState("");
   const [continuing, setContinuing] = useState(false);
   const [entryRetry, setEntryRetry] = useState(0);
   const [categoriesRetry, setCategoriesRetry] = useState(0);
 
   useEffect(() => {
+    if (!loadCategories) return;
     const controller = new AbortController();
     setCategoriesLoading(true);
     setCategoriesError("");
@@ -29,7 +30,7 @@ export function useEntryResources(repository: EntryResourcesRepository, entryId:
       if (!controller.signal.aborted) setCategoriesLoading(false);
     });
     return () => controller.abort();
-  }, [repository, categoriesRetry]);
+  }, [repository, categoriesRetry, loadCategories]);
 
   useEffect(() => {
     if (!entryId) return;

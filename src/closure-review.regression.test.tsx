@@ -1,10 +1,11 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import type { MenuOffer, MenuOfferDetail, MenuRepository, VersionedResource, MenuCategory } from "./application/catalog";
-import { createOperationAttemptController, IDEMPOTENT_WINDOW_MS, sealJsonPayload } from "./application/operationAttempt";
+import type { MenuOffer, MenuOfferDetail, MenuRepository, RecipeDraft, VersionedResource, MenuCategory } from "./application/catalog";
+import { buildOperationStorageKey, createOperationAttemptController, createSealedAttempt, IDEMPOTENT_WINDOW_MS, sealJsonPayload, type OperationFlowScope } from "./application/operationAttempt";
 import { analyzeIdempotentAttemptError } from "./api/idempotencyResponse";
 import { CategoryFormDialog, type CategoryDialogRepository } from "./features/categories/CategoryFormDialog";
-import { OfferFormPage, buildOfferCreateScope, type OfferFormDraftState, type OfferFormRepository } from "./features/offers/OfferFormPage";
+import { OfferFormPage, buildOfferCreateScope, buildOfferUpdateScope, type OfferFormDraftState, type OfferFormRepository } from "./features/offers/OfferFormPage";
+import { RecipeFormDialog, buildRecipeCreateScope } from "./features/recipes/RecipeFormDialog";
 import { OffersPage } from "./features/offers/OffersPage";
 import { createControllableIndexedDbHarness, createIndexedDbPendingOperationStorage } from "./shared/pendingOperationStorage";
 
@@ -64,6 +65,7 @@ test.each(["IDEMPOTENCY_KEY_REUSED", "INVALID_IDEMPOTENCY_KEY"] as const)("RC05:
   </Routes></MemoryRouter>);
   const save = await screen.findByRole("button", { name: "Guardar oferta" });
   await waitFor(() => expect(save).toBeEnabled());
+  fireEvent.change(screen.getByLabelText("Etiqueta de presentación"), { target: { value: "Primer cambio" } });
   fireEvent.click(save);
   await screen.findByText("El envío fue rechazado. Conservamos tus cambios; pulsa Iniciar nueva operación antes de volver a guardar.");
   const oldKey = repository.updateOffer.mock.calls[0][3];
@@ -157,4 +159,183 @@ test("RC03: status retries keep their first-send deadline and require a successf
     expect(repository.setOfferStatus.mock.calls[2][3]).not.toBe(firstCall[3]);
     expect(repository.setOfferStatus.mock.calls[2][2]).toBe('"v2"');
   } finally { clock.mockRestore(); }
+});
+
+async function storeLegacyWrite<Draft>(
+  storage: ReturnType<typeof storageForTest>, scope: OperationFlowScope, draft: Draft,
+  operationKind: "recipe.create" | "offer.create" | "offer.patch", endpointPath: string,
+  confirmedImageId: string | null = null,
+) {
+  const now = Date.now();
+  const etag = operationKind === "offer.patch" ? '"old-offer"' : null;
+  const attempt = createSealedAttempt({
+    operationKind, endpointPath, method: operationKind === "offer.patch" ? "PATCH" : "POST",
+    payload: sealJsonPayload(draft, etag ?? undefined), now,
+  });
+  await storage.saveRecord({
+    scope, storageKey: buildOperationStorageKey(scope), createdAt: now, updatedAt: now,
+    currentStageIndex: 0, editableDraft: draft, submittedDraft: draft, currentDraftVersion: 1,
+    submittedDraftVersion: 1, confirmedImageId, ifMatch: etag,
+    stages: [{ ...attempt, contractVersion: undefined, firstSentAt: now, attemptCount: 1, status: "in_flight" }],
+  });
+  return attempt.idempotencyKey;
+}
+
+const legacyRecipe: RecipeDraft = {
+  name: "Salsa casera", description: "Receta de la casa", instructions: "Mezclar",
+  supplies: [{ inventoryItemId: "item-1", quantity: 2 }],
+};
+const pageMeta = (page: number, totalPages: number) => ({ page, pageSize: 100, totalPages, total: totalPages });
+
+test.each(["found", "absent", "failed", "unsupported"] as const)(
+  "checks the recipe library before replacing an uncertain legacy creation (%s)", async outcome => {
+    const storage = storageForTest();
+    const oldKey = await storeLegacyWrite(storage, buildRecipeCreateScope(), legacyRecipe, "recipe.create", "/menu/recipes");
+    const matching = { ...legacyRecipe, id: "existing" };
+    const list = jest.fn().mockResolvedValueOnce({ data: [{ ...matching, name: "Otra receta" }], meta: pageMeta(1, 2) })
+      .mockResolvedValueOnce({ data: outcome === "found" ? [matching] : [], meta: pageMeta(2, 2) });
+    if (outcome === "failed") list.mockReset().mockRejectedValue(new Error("La biblioteca no respondió."));
+    const repository = {
+      getRecipe: jest.fn(), updateRecipe: jest.fn(),
+      listInventoryItems: jest.fn().mockResolvedValue({ data: [], meta: pageMeta(1, 1) }),
+      createRecipe: jest.fn().mockResolvedValue(matching),
+      ...(outcome === "unsupported" ? {} : { listRecipes: list }),
+    };
+    const onCreated = jest.fn();
+    render(<RecipeFormDialog recipe={null} onClose={jest.fn()} onCreated={onCreated} repository={repository} storage={storage} />);
+    const prepare = await screen.findByRole("button", { name: "Iniciar nueva operación" });
+    expect(repository.createRecipe).not.toHaveBeenCalled();
+    fireEvent.click(prepare);
+    if (outcome === "found") {
+      await screen.findByText(/Encontramos una receta que coincide/);
+      expect(list.mock.calls.map(([query]) => query.page)).toEqual([1, 2]);
+    } else if (outcome === "failed") {
+      await screen.findByText("La biblioteca no respondió.");
+    } else if (outcome === "unsupported") {
+      await screen.findByText(/Consulta la biblioteca de recetas antes de preparar otro envío/);
+    } else {
+      const submit = await screen.findByRole("button", { name: "Guardar receta" });
+      await waitFor(() => expect(submit).toBeEnabled());
+      expect(list.mock.calls.map(([query]) => query.page)).toEqual([1, 2]);
+      expect(repository.createRecipe).not.toHaveBeenCalled();
+      fireEvent.click(submit);
+      await waitFor(() => expect(repository.createRecipe).toHaveBeenCalledWith(legacyRecipe, expect.any(String)));
+      expect(repository.createRecipe.mock.calls[0][1]).not.toBe(oldKey);
+      return;
+    }
+    expect(repository.createRecipe).not.toHaveBeenCalled();
+  }
+);
+
+const legacyOffer: OfferFormDraftState = {
+  presentationTag: "Combo", basePrice: "10", desiredStatus: "INACTIVE",
+  slots: [{ localId: "slot-1", name: "Principal", quantity: 1, course: null, options: [
+    { localId: "option-1", sourceType: "RECIPE", recipeId: "recipe-1", displayName: "Receta", status: "ACTIVE" },
+  ] }],
+};
+
+test.each(["image", "details", "absent", "failed", "unsupported"] as const)(
+  "checks the entry offers before replacing an uncertain legacy creation (%s)", async outcome => {
+    const storage = storageForTest();
+    const path = "/entries/entry-1/offers/new";
+    const imageId = "confirmed-image";
+    const oldKey = await storeLegacyWrite(storage, buildOfferCreateScope(entry.id), legacyOffer, "offer.create", "/menu/entries/entry-1/offers", imageId);
+    const listed: MenuOffer = {
+      ...offer, entryName: entry.brandName, slotCount: 1,
+      ...(outcome === "image" ? { image: { id: imageId, url: "/existing.png" }, basePrice: 99 } : {}),
+    };
+    const list = jest.fn().mockResolvedValueOnce({ data: [{ ...listed, image: null, basePrice: 100 }], meta: pageMeta(1, 2) })
+      .mockResolvedValueOnce({ data: outcome === "absent" ? [] : [listed], meta: pageMeta(2, 2) });
+    if (outcome === "failed") list.mockReset().mockRejectedValue(new Error("La lista no respondió."));
+    const repository = { ...formRepository(), ...(outcome === "unsupported" ? {} : { listOffers: list }) };
+    render(<MemoryRouter initialEntries={[path]}><Routes>
+      <Route path="/entries/:entryId/offers/new" element={<OfferFormPage repository={repository} storage={storage} />} />
+      <Route path="/entries/:entryId/offers" element={<h1>Oferta creada</h1>} />
+    </Routes></MemoryRouter>);
+    const prepare = await screen.findByRole("button", { name: "Iniciar nueva operación" });
+    expect(repository.createOffer).not.toHaveBeenCalled();
+    fireEvent.click(prepare);
+    if (outcome === "image" || outcome === "details") {
+      await screen.findByText(/Encontramos una oferta que coincide/);
+      expect(list.mock.calls.map(([, page]) => page)).toEqual([1, 2]);
+    } else if (outcome === "failed") {
+      await screen.findByText("La lista no respondió.");
+    } else if (outcome === "unsupported") {
+      await screen.findByText(/Consulta las ofertas de la entrada antes de preparar otro envío/);
+    } else {
+      const submit = screen.getByRole("button", { name: "Guardar oferta" });
+      await waitFor(() => expect(submit).toBeEnabled());
+      expect(list.mock.calls.map(([, page]) => page)).toEqual([1, 2]);
+      expect(repository.createOffer).not.toHaveBeenCalled();
+      fireEvent.click(submit);
+      await waitFor(() => expect(repository.createOffer).toHaveBeenCalledWith(entry.id, expect.anything(), imageId, expect.any(String)));
+      expect(repository.createOffer.mock.calls[0][3]).not.toBe(oldKey);
+      expect(repository.uploadEntryImage).not.toHaveBeenCalled();
+      return;
+    }
+    expect(repository.createOffer).not.toHaveBeenCalled();
+    expect(repository.uploadEntryImage).not.toHaveBeenCalled();
+  }
+);
+
+test("requires review of the current version before resending a legacy offer edit", async () => {
+  const storage = storageForTest();
+  const draft = { ...legacyOffer, presentationTag: "Combo ajustado", slots: legacyOffer.slots.map(slot => ({
+    ...slot, slotId: "slot-1", options: slot.options.map(option => ({ ...option, optionId: "option-1" })),
+  })) };
+  const oldKey = await storeLegacyWrite(storage, buildOfferUpdateScope(offer.id), draft, "offer.patch", "/menu/offers/offer-1");
+  const repository = formRepository();
+  repository.getOffer.mockResolvedValueOnce({ data: offer, etag: '"v1"' }).mockResolvedValue({ data: offer, etag: '"current"' });
+  render(<MemoryRouter initialEntries={["/entries/entry-1/offers/offer-1/edit"]}><Routes>
+    <Route path="/entries/:entryId/offers/:offerId/edit" element={<OfferFormPage repository={repository} storage={storage} />} />
+    <Route path="/entries/:entryId/offers" element={<h1>Oferta editada</h1>} />
+  </Routes></MemoryRouter>);
+  fireEvent.click(await screen.findByRole("button", { name: "Revisar oferta actual" }));
+  fireEvent.click(await screen.findByRole("button", { name: /Usar versión revisada|Usar datos actuales|Adoptar/ }));
+  expect(repository.updateOffer).not.toHaveBeenCalled();
+  expect(screen.getByLabelText("Etiqueta de presentación")).toHaveValue("Combo ajustado");
+  fireEvent.click(screen.getByRole("button", { name: "Guardar oferta" }));
+  await waitFor(() => expect(repository.updateOffer).toHaveBeenCalledWith(offer.id, { presentationTag: "Combo ajustado" }, '"current"', expect.any(String)));
+  expect(repository.updateOffer.mock.calls[0][3]).not.toBe(oldKey);
+});
+
+test("reopening an offer after a confirmed PATCH does not automatically replace its pending image", async () => {
+  const storage = storageForTest();
+  const scope = buildOfferUpdateScope(offer.id);
+  const image = { id: "current-image", url: "/current.png" };
+  const draft = { ...legacyOffer, presentationTag: "Combo guardado",
+    imageFile: new File(["image bytes"], "combo.png", { type: "image/png" }),
+    slots: legacyOffer.slots.map(slot => ({
+      ...slot, slotId: "slot-1", options: slot.options.map(option => ({ ...option, optionId: "option-1" })),
+    })) };
+  const confirmed = { ...offer, image, presentationTag: draft.presentationTag, etag: '"saved-offer"' };
+  const controller = createOperationAttemptController<OfferFormDraftState, MenuOfferDetail>({
+    scope, storage, retainConfirmedResult: true, initialDraft: draft,
+    buildFinalStageInput: () => ({
+      operationKind: "offer.patch", method: "PATCH", endpointPath: "/menu/offers/offer-1",
+      payload: sealJsonPayload({ presentationTag: draft.presentationTag }, '"v1"'),
+    }),
+    executeFinalStage: async () => confirmed,
+    classifyError: (error, attempt) => analyzeIdempotentAttemptError(error, attempt.operationKind),
+  });
+  await controller.submit();
+  controller.detachForReload();
+  const repository = {
+    ...formRepository(),
+    getMenuImage: jest.fn().mockResolvedValue({ data: image, etag: '"image-v1"' }),
+    replaceMenuImage: jest.fn().mockResolvedValue({ ...image, url: "/new.png" }),
+  };
+  repository.getOffer.mockResolvedValue({ data: confirmed, etag: confirmed.etag });
+  render(<MemoryRouter initialEntries={["/entries/entry-1/offers/offer-1/edit"]}><Routes>
+    <Route path="/entries/:entryId/offers/:offerId/edit" element={<OfferFormPage repository={repository} storage={storage} />} />
+  </Routes></MemoryRouter>);
+  await screen.findByText("Los datos de la oferta se guardaron. El reemplazo de imagen sigue pendiente.");
+  expect(repository.getMenuImage).not.toHaveBeenCalled();
+  expect(repository.replaceMenuImage).not.toHaveBeenCalled();
+  const submit = screen.getByRole("button", { name: "Reemplazar imagen" });
+  await waitFor(() => expect(submit).toBeEnabled());
+  fireEvent.click(submit);
+  await screen.findByText("La imagen de la oferta se reemplazó.");
+  expect(repository.replaceMenuImage).toHaveBeenCalledWith(image.id, draft.imageFile, '"image-v1"');
+  expect(repository.updateOffer).not.toHaveBeenCalled();
 });

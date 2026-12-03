@@ -52,9 +52,9 @@ function runDemoOperation<T>(operation: () => T): Promise<T> {
   }
 }
 
-function fail(status: number, message: string): never {
+function fail(status: number, message: string, code?: string): never {
   throw Object.assign(new Error(message), {
-    response: { status, data: { error: { message } } },
+    response: { status, data: { error: { message, code } } },
   });
 }
 
@@ -224,9 +224,8 @@ export function createDemoRepository(): MenuRepository {
     const old = previous?.sourceType === "INVENTORY_ITEM" ? previous : undefined;
     const inventoryItemId = input.inventoryItemId ?? old?.inventoryItemId;
     const quantity = input.quantity ?? old?.quantity;
-    const unit = input.unit ?? old?.unit;
-    if (!inventoryItemId || !quantity || quantity <= 0 || !unit) fail(422, "La opción requiere insumo, cantidad positiva y unidad.");
-    required(inventory, inventoryItemId, "El insumo");
+    if (!inventoryItemId || !quantity || quantity <= 0) fail(422, "La opción requiere insumo y cantidad positiva.");
+    const unit = required(inventory, inventoryItemId, "El insumo").unit;
     if (old?.inventoryItemId && old.inventoryItemId !== inventoryItemId) {
       optionAvailability.delete(common.optionId);
     }
@@ -400,6 +399,39 @@ export function createDemoRepository(): MenuRepository {
     },
     uploadImage,
     uploadEntryImage: uploadImage,
+    getMenuImage(id) {
+      return runDemoOperation(() => {
+        const image = catalogImage(required(images, id, "La imagen"));
+        if (!image) fail(404, "No se encontró la imagen.");
+        return { data: image, etag: version(id) };
+      });
+    },
+    async replaceMenuImage(id, file, etag) {
+      const url = await readImage(file);
+      return runDemoOperation(() => {
+        required(images, id, "La imagen");
+        if (!etag) fail(428, "Se requiere la versión vigente de la imagen.");
+        checkVersion(id, etag);
+        const entryOwners = [...entries.values()].filter(entry => entry.image?.id === id);
+        const offerOwners = [...offers.values()].filter(offer => offer.image?.id === id);
+        if (entryOwners.some(entry => entry.status === "ARCHIVED") ||
+            offerOwners.some(offer => entries.get(offer.entryId)?.status === "ARCHIVED")) {
+          fail(409, "La imagen pertenece a una entrada archivada.", "IMAGE_OWNER_ARCHIVED");
+        }
+        const image = { id, url, thumbnailUrl: url };
+        images.set(id, image);
+        for (const entry of entryOwners) {
+          entries.set(entry.id, { ...entry, image });
+          bump(entry.id);
+        }
+        for (const offer of offerOwners) {
+          offers.set(offer.id, { ...offer, image });
+          bump(offer.id);
+        }
+        bump(id);
+        return image;
+      });
+    },
     async createEntry(draft, key) {
       return once("entry.create", key, draft, () => {
         validateCategories(draft.categoryIds);
@@ -414,7 +446,7 @@ export function createDemoRepository(): MenuRepository {
       return runDemoOperation(() => {
         const current = required(entries, id, "La entrada");
         checkVersion(id, etag);
-        validateCategories(draft.categoryIds);
+        if (draft.categoryIds) validateCategories(draft.categoryIds);
         const entry = { ...current, ...copy(draft), image: draft.imageId ? required(images, draft.imageId, "La imagen") : current.image };
         entries.set(id, entry);
         bump(id);
@@ -435,7 +467,7 @@ export function createDemoRepository(): MenuRepository {
         for (const offer of offers.values()) if (offer.entryId === id) offers.delete(offer.id);
       });
     },
-    listOffers(entryId, page = 1, pageSize = 12, signal, excludeOfferId) {
+    listOffers(entryId, page, pageSize, signal, excludeOfferId, excludeArchivedEntries) {
       return runDemoOperation(() => {
         signal?.throwIfAborted();
         let result = [...offers.values()];
@@ -443,11 +475,11 @@ export function createDemoRepository(): MenuRepository {
           required(entries, entryId, "La entrada");
           result = result.filter(offer => offer.entryId === entryId);
         }
-        if (excludeOfferId) {
+        if (excludeOfferId || excludeArchivedEntries) {
           result = result.filter((offer) => {
             if (offer.id === excludeOfferId) return false;
             const entry = entries.get(offer.entryId);
-            return entry?.status !== "ARCHIVED";
+            return !excludeArchivedEntries || entry?.status !== "ARCHIVED";
           });
         }
         const mapped = result.map((offer): MenuOffer => {
@@ -475,7 +507,7 @@ export function createDemoRepository(): MenuRepository {
         required(entries, entryId, "La entrada");
         const image = required(images, imageId, "La imagen");
         const slots = slotsFrom(draft.composition.slots.map(slot => ({ ...slot,
-          options: slot.options.map(option => ({ ...option, status: "ACTIVE" as const })) })));
+          options: slot.options.map(option => ({ ...option, status: option.status ?? "ACTIVE" as const })) })));
         const offer = { id: newId("offer"), entryId, presentationTag: draft.presentationTag,
           basePrice: draft.basePrice, status: "INACTIVE" as const, image, composition: { slots } };
         offers.set(offer.id, offer);

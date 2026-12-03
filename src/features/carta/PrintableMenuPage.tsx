@@ -18,7 +18,7 @@ import "./styles.css";
 
 export type PrintableMenuRepository = Pick<
   MenuRepository,
-  "getMenuCatalog" | "listMenuCatalogCategories"
+  "getPrintableMenu" | "getMenuCatalog" | "listMenuCatalogCategories"
 >;
 
 export interface PrintableMenuPageProps {
@@ -95,7 +95,7 @@ function PrintableSectionBlock({ section }: Readonly<{ section: PrintableMenuSec
   );
 }
 
-export function PrintableMenuPage({
+function DemoPrintableMenuPage({
   repository,
   now = () => new Date(),
 }: Readonly<PrintableMenuPageProps>) {
@@ -261,4 +261,61 @@ export function PrintableMenuPage({
       </main>
     </div>
   );
+}
+
+function PrintableMenuPdf({ loadPdf }: Readonly<{ loadPdf: NonNullable<MenuRepository["getPrintableMenu"]> }>) {
+  const location = useLocation();
+  const returnTo = typeof location.state?.returnTo === "string" && /^\/(?:\?.*)?$/.test(location.state.returnTo)
+    ? location.state.returnTo : "/";
+  const [revision, setRevision] = useState(0);
+  const [preview, setPreview] = useState<{ url: string; filename: string }>();
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let objectUrl: string | undefined;
+    setLoading(true);
+    setError("");
+    setPreview(undefined);
+    void loadPdf(controller.signal).then(({ pdf, filename }) => {
+      if (controller.signal.aborted) return;
+      objectUrl = URL.createObjectURL(pdf);
+      setPreview({ url: objectUrl, filename });
+    }).catch((error_: unknown) => {
+      if (!controller.signal.aborted && !isGlobalAuthError(error_)) setError("No se pudo generar la carta imprimible.");
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoading(false);
+    });
+    return () => {
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [loadPdf, revision]);
+
+  return (
+    <div className="app-shell carta-shell">
+      <main className="menu-page carta-page">
+        <section className="carta-toolbar" aria-label="Acciones de la carta">
+          <Link className="back-link carta-toolbar__back" to={returnTo}><Icon name="arrow-left" /> Volver al catálogo</Link>
+          <div className="carta-toolbar__actions">
+            <button type="button" className="button button--secondary" disabled={loading} onClick={() => setRevision(value => value + 1)}>
+              {error ? "Reintentar" : "Actualizar carta"}
+            </button>
+            {preview && <a className="button button--primary" href={preview.url} download={preview.filename}>Descargar PDF</a>}
+          </div>
+        </section>
+        <h1 data-route-heading tabIndex={-1}>Carta del menú</h1>
+        {loading && <output className="feedback">Generando carta imprimible…</output>}
+        {error && <p role="alert" className="feedback feedback--error">{error}</p>}
+        {preview && <iframe className="carta-pdf" src={preview.url} title="Vista previa de la carta del menú en PDF" />}
+      </main>
+    </div>
+  );
+}
+
+export function PrintableMenuPage(props: Readonly<PrintableMenuPageProps>) {
+  const canPrint = usePermission("menu:catalog:print");
+  const loadPdf = props.repository.getPrintableMenu;
+  return canPrint && loadPdf ? <PrintableMenuPdf loadPdf={loadPdf} /> : <DemoPrintableMenuPage {...props} />;
 }

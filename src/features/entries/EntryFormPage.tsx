@@ -84,13 +84,19 @@ function EntryIdentity({ model, disabled }: Readonly<{ model: Model; disabled: b
 
 export type EntryFormRepository = Pick<
   MenuRepository,
-  "listCategories" | "getEntry" | "uploadEntryImage" | "createEntry" | "updateEntry"
+  "listCategories" | "getEntry" | "uploadEntryImage" | "createEntry" | "updateEntry" | "getMenuImage" | "replaceMenuImage"
 >;
 
 export interface EntryFormPageProps {
   repository: EntryFormRepository;
   storage?: PendingOperationStorageAdapter;
   onSaved?: (receipt: LocalSaveReceipt) => Promise<void>;
+}
+
+function entrySubmitLabel(editing: boolean, stage: Model["stage"], file: File | null) {
+  if (!editing || stage === "persist") return progressLabels[stage];
+  if (stage === "upload") return "Reemplazando imagen…";
+  return file ? "Reemplazar imagen" : "Guardar cambios";
 }
 
 function EntryFormEditor({
@@ -117,7 +123,8 @@ function EntryFormEditor({
   const navigate = useNavigate();
 
   const defaultOnSaved = useCallback(async (receipt: LocalSaveReceipt) => { await navigate(returnTo, { replace: true, state: receiptState(returnState, receipt) }); }, [navigate, returnTo, returnState]);
-  const model = useEntryForm(repository, entryId, customOnSaved ?? defaultOnSaved, storage);
+  const canReadCategories = usePermission("menu:categories:read");
+  const model = useEntryForm(repository, entryId, customOnSaved ?? defaultOnSaved, storage, canReadCategories);
   const guard = useEditGuard({ get dirty() { return model.dirty; }, get blocked() { return model.exitBlocked; } }, model.abandon);
   const editing = model.editing;
   const summary = useRef<HTMLDivElement>(null);
@@ -126,12 +133,14 @@ function EntryFormEditor({
   const actionLayout = useFormActionsLayout(form, actions);
   const busy = model.stage !== "idle";
   const disabled = busy || model.saveSucceeded || !model.editingReady;
+  const archived = model.entry?.status === "ARCHIVED";
   const conflict = editing && model.failure?.kind === "conflict";
   const missing = editing && model.entryLoadFailure?.kind === "notFound";
   const catalogReturnTo = returnTo === "/" || returnTo.startsWith("/?") ? returnTo : "/";
-  const saveDisabled = !model.recoveryReady || disabled || model.saveSucceeded || model.imageValidating || Boolean(model.imageError) || !model.versionReady || conflict || model.uncertain !== "idle" || (!canWrite && !canStatus);
-  let saveLabel = progressLabels[model.stage];
-  if (editing && !busy) saveLabel = "Guardar cambios";
+  const saveDisabled = !model.recoveryReady || disabled || model.saveSucceeded || model.imageValidating || Boolean(model.imageError) ||
+    (model.hasDataChanges && !model.versionReady) || conflict || model.uncertain !== "idle" ||
+    (!canWrite && !canStatus && !(editing && canWriteImages && model.file));
+  const saveLabel = entrySubmitLabel(editing, model.stage, model.file);
 
   useEffect(() => { if (model.failureEpoch) summary.current?.focus(); }, [model.failureEpoch]);
 
@@ -159,16 +168,17 @@ function EntryFormEditor({
         {model.editingReady && !model.versionReady && <div className="feedback feedback--error" role="alert">No pudimos comprobar la versión de la entrada. Consulta sus datos actuales antes de guardar. <button type="button" disabled={model.reviewLoading} onClick={() => { void model.reviewCurrent(); }}>Revisar entrada actual</button></div>}
         <div className="entry-form__layout" aria-busy={model.entryLoading}>
           <div className="entry-form__primary">
-            <EntryIdentity model={model} disabled={disabled || !canWrite} />
-            <EntryCategorySelector selectionLoading={model.entryLoading} categories={model.categories} selected={model.draft.categoryIds} loading={model.categoriesLoading} error={model.categoriesError} fieldError={model.failure?.fields.categoryIds} disabled={disabled || !canWrite} continuing={model.continuing} onChange={model.changeCategories} onRetry={model.retryCategories} onContinue={model.continueWithoutCategories} />
+            <EntryIdentity model={model} disabled={disabled || archived || !canWrite} />
+            {canReadCategories && <EntryCategorySelector selectionLoading={model.entryLoading} categories={model.categories} selected={model.draft.categoryIds} loading={model.categoriesLoading} error={model.categoriesError} fieldError={model.failure?.fields.categoryIds} disabled={disabled || archived || !canWrite} continuing={model.continuing} onChange={model.changeCategories} onRetry={model.retryCategories} onContinue={model.continueWithoutCategories} />}
           </div>
           <aside className="entry-form__secondary">
-            <EntryImageField loading={model.entryLoading} file={model.file} entry={model.entry} validating={model.imageValidating} error={model.imageError || model.failure?.fields.image || ""} disabled={disabled || !canWrite || !canWriteImages} onSelect={(file) => { void model.selectImage(file); }} />
+            <EntryImageField loading={model.entryLoading} file={model.file} entry={model.entry} validating={model.imageValidating} showCurrentImage={model.showCurrentImage} error={model.imageError || model.failure?.fields.image || ""} disabled={disabled || (archived && model.draft.status !== "INACTIVE") || !canWriteImages} onSelect={(file) => { void model.selectImage(file); }} />
             {editing && canStatus && <EntryStatusField model={model} busy={busy || model.saveSucceeded} />}
           </aside>
         </div>
         <footer ref={actions} className="entry-form__actions">
           <button className="button button--secondary" type="button" disabled={busy} onClick={() => { void navigate(returnTo); }}>Cancelar</button>
+          {editing && model.file && model.hasDataChanges && <small>También se guardarán los demás cambios del formulario.</small>}
           <button className="button button--primary" type="submit" disabled={saveDisabled}>{saveLabel}</button>
         </footer>
       </form>}
@@ -183,9 +193,11 @@ function EntryPermissionMessage() {
 export function EntryFormPage({ repository, storage, onSaved }: Readonly<EntryFormPageProps>) {
   const { entryId } = useParams();
   const location = useLocation();
+  const canRead = usePermission("menu:entries:read");
   const canWrite = usePermission("menu:entries:write");
   const canStatus = usePermission("menu:entries:status");
   const canWriteImages = usePermission("menu:images:write");
-  if ((!entryId && !canWrite) || (entryId && !canWrite && !canStatus)) return <EntryPermissionMessage />;
+  const canOpenEditor = entryId ? canRead && (canWrite || canStatus || canWriteImages) : canWrite;
+  if (!canOpenEditor) return <EntryPermissionMessage />;
   return <EntryFormEditor key={entryId ?? "new"} repository={repository} entryId={entryId} returnTo={safeReturnPath(location.state)} returnState={location.state} storage={storage} onSaved={onSaved} canWrite={canWrite} canStatus={canStatus} canWriteImages={canWriteImages} />;
 }

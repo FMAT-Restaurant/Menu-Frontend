@@ -5,6 +5,7 @@ import federation from "@originjs/vite-plugin-federation";
 export default defineConfig(({ mode }) => {
   // Solo para el proxy de desarrollo; las URLs de la API se configuran en runtime (window.MENU_CONFIG).
   const env = loadEnv(mode, process.cwd(), "");
+  const proxyTarget = env.MENU_API_PROXY_TARGET || "http://127.0.0.1:8000";
   return {
     plugins: [react(), federation({
       name: "menu_app",
@@ -14,8 +15,19 @@ export default defineConfig(({ mode }) => {
     })],
     server: {
       port: 5175, strictPort: true, cors: true, host: true,
+      watch: { ignored: ["**/docs/temp/**"] },
+      ...(mode === "demo" && {
+        warmup: {
+          clientFiles: [
+            "./src/features/entries/EntryFormPage.tsx",
+            "./src/features/offers/OfferFormPage.tsx",
+            "./src/features/recipes/RecipePage.tsx",
+          ],
+        },
+      }),
       proxy: {
-        "/api/v1": env.MENU_API_PROXY_TARGET || "http://127.0.0.1:8080",
+        "/api/v1": proxyTarget,
+        "^/items(?:/|\\?|$)": proxyTarget,
       },
     },
     preview: { port: 5175, strictPort: true, cors: true, host: true },

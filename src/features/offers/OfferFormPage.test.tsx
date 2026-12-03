@@ -1,6 +1,6 @@
 import { GuardedMemoryRouter as MemoryRouter } from "../../shared/GuardedMemoryRouter.test-helper";
 import { buildRecipeCreateScope } from "../recipes/RecipeFormDialog";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes } from "react-router-dom";
 import type {
   MenuEntryDetail,
@@ -146,38 +146,28 @@ function createMockRepository(): jest.Mocked<OfferFormRepository> {
         },
       };
     }),
-    updateOffer: jest.fn().mockImplementation(async (id: string, draft: OfferUpdateDraft, _etag?: string, _key?: string, imageId?: string) => {
-      const slots = (draft.composition?.slots ?? []) as unknown as readonly MockSlotInput[];
+    updateOffer: jest.fn().mockImplementation(async (id: string, draft: OfferUpdateDraft) => {
+      const current = mockOffer;
       return {
+        ...current,
         id,
-        entryId: "entry-1",
-        presentationTag: draft.presentationTag,
-        basePrice: draft.basePrice,
-        status: draft.status,
-        image: imageId
-          ? {
-              id: imageId,
-              url: `https://example.com/${imageId}.jpg`,
-              thumbnailUrl: `https://example.com/${imageId}-thumb.jpg`,
-            }
-          : mockOffer.image,
-        composition: {
-          slots: slots.map((s, idx) => ({
-            slotId: s.slotId || `srv-slot-${idx + 1}`,
-            name: s.name,
-            quantity: s.quantity,
-            course: s.course ?? null,
-            status: "ACTIVE" as const,
-            options: s.options.map((o, optIdx) => ({
-              optionId: o.optionId || `srv-opt-${idx + 1}-${optIdx + 1}`,
-              displayName: o.displayName,
-              status: o.status,
-              sourceType: o.sourceType,
-              recipeId: o.recipeId,
-              inventoryItemId: o.inventoryItemId,
-            })),
-          })),
-        },
+        ...draft,
+        composition: draft.composition ? {
+          slots: draft.composition.slots.map((slot, index) => {
+            const existingSlot = current.composition.slots.find(item => item.slotId === slot.slotId);
+            const options = slot.options?.map((option, optionIndex) => ({
+              ...existingSlot?.options.find(item => item.optionId === option.optionId),
+              ...option,
+              optionId: option.optionId ?? `srv-opt-${index + 1}-${optionIndex + 1}`,
+            })) ?? existingSlot?.options ?? [];
+            return {
+              ...existingSlot,
+              ...slot,
+              slotId: slot.slotId ?? `srv-slot-${index + 1}`,
+              options,
+            };
+          }),
+        } : current.composition,
       };
     }),
     listRecipes: jest.fn().mockResolvedValue({
@@ -844,14 +834,9 @@ describe("OfferFormPage (V4)", () => {
 
     expect(repository.updateOffer).toHaveBeenCalledWith(
       "offer-1",
-      expect.objectContaining({
-        presentationTag: "Individual",
-        basePrice: 175,
-        status: "ACTIVE",
-      }),
+      { basePrice: 175 },
       '"offer-rev-1"',
       expect.any(String),
-      undefined
     );
 
     expect(await screen.findByText("Vista de ofertas")).toBeVisible();
@@ -890,6 +875,7 @@ describe("OfferFormPage (V4)", () => {
     expect(screen.getByDisplayValue("Individual")).toBeVisible();
     expect(screen.getByDisplayValue("150")).toBeVisible();
 
+    fireEvent.change(screen.getByLabelText(/Precio base/), { target: { value: "175" } });
     fireEvent.click(saveButton);
 
     // Displays server message and structured violation details (not just generic Axios message)
@@ -899,7 +885,7 @@ describe("OfferFormPage (V4)", () => {
 
     // Draft values are preserved in the form
     expect(screen.getByDisplayValue("Individual")).toBeVisible();
-    expect(screen.getByDisplayValue("150")).toBeVisible();
+    expect(screen.getByDisplayValue("175")).toBeVisible();
     expect(screen.queryByText("Vista de ofertas")).not.toBeInTheDocument();
   });
 
@@ -1243,6 +1229,33 @@ describe("OfferFormPage (V4)", () => {
     expect(screen.queryByText("Plato Fuerte Modificado")).not.toBeInTheDocument();
   });
 
+  test("sends only changed group fields and explicitly clears a previously set course", async () => {
+    const repository = createMockRepository();
+    renderComponent(repository, "/entries/entry-1/offers/offer-1/edit");
+    await waitForOfferFormLoaded();
+    fireEvent.click(screen.getByRole("button", { name: "Editar grupo Plato principal" }));
+    fireEvent.change(screen.getByLabelText("Nombre del grupo"), { target: { value: "Platos a elegir" } });
+    fireEvent.change(screen.getByLabelText(/Curso \/ tiempo sugerido/), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar grupo" }));
+    fireEvent.click(screen.getByRole("button", { name: "Guardar oferta" }));
+
+    await waitFor(() => expect(repository.updateOffer).toHaveBeenCalledWith("offer-1", {
+      composition: { slots: [{ slotId: "slot-1", name: "Platos a elegir", course: null }] },
+    }, '"offer-rev-1"', expect.any(String)));
+  });
+
+  test("leaves an unchanged offer untouched when the edit form is submitted", async () => {
+    const repository = createMockRepository();
+    renderComponent(repository, "/entries/entry-1/offers/offer-1/edit");
+    await waitForOfferFormLoaded();
+    const submit = screen.getByRole("button", { name: "Guardar oferta" });
+    await waitFor(() => expect(submit).toBeEnabled());
+    await act(async () => { fireEvent.click(submit); });
+    expect(repository.updateOffer).not.toHaveBeenCalled();
+    expect(repository.uploadEntryImage).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Etiqueta de presentación")).toHaveValue(mockOffer.presentationTag);
+  });
+
   test("allows editing, deleting, and toggling options in the offer", async () => {
     const repository = createMockRepository();
     renderComponent(repository, "/entries/entry-1/offers/offer-1/edit");
@@ -1315,7 +1328,7 @@ describe("OfferFormPage (V4)", () => {
     expect(await screen.findByText("Selecciona una imagen JPEG, PNG o WebP.")).toBeVisible();
   });
 
-  test("saves update offer as INACTIVE when all options are inactive", async () => {
+  test("persists the option state without changing the administrative offer status", async () => {
     const repository = createMockRepository();
     renderComponent(repository, "/entries/entry-1/offers/offer-1/edit");
     await waitForOfferFormLoaded();
@@ -1332,12 +1345,12 @@ describe("OfferFormPage (V4)", () => {
 
     expect(repository.updateOffer).toHaveBeenCalledWith(
       "offer-1",
-      expect.objectContaining({
-        status: "INACTIVE",
-      }),
+      { composition: { slots: [{
+        slotId: "slot-1",
+        options: [expect.objectContaining({ optionId: "opt-1", status: "INACTIVE" })],
+      }] } },
       '"offer-rev-1"',
       expect.any(String),
-      undefined
     );
   });
 
@@ -1431,6 +1444,7 @@ describe("OfferFormPage (V4)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Editar opción Refresco 500ml" }));
     expect(screen.queryByRole("button", { name: /Elegir receta/ })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Elegir artículo de inventario/ })).toBeEnabled();
+    fireEvent.change(screen.getByLabelText("Nombre mostrado"), { target: { value: "Refresco frío" } });
     fireEvent.click(screen.getByRole("button", { name: "Guardar opción" }));
 
     fireEvent.click(saveButton);
@@ -1439,6 +1453,7 @@ describe("OfferFormPage (V4)", () => {
       expect(repository.updateOffer).toHaveBeenCalledTimes(1);
     });
 
+    expect(repository.updateOffer.mock.calls[0][1].composition?.slots[0]?.options?.[0]).not.toHaveProperty("unit");
     expect(repository.updateOffer).toHaveBeenCalledWith(
       "offer-1",
       expect.objectContaining({
@@ -1448,8 +1463,8 @@ describe("OfferFormPage (V4)", () => {
               options: [
                 expect.objectContaining({
                   sourceType: "INVENTORY_ITEM",
-                  inventoryItemId: "item-refresco",
-                  displayName: "Refresco 500ml",
+                  optionId: "opt-inv",
+                  displayName: "Refresco frío",
                 }),
               ],
             }),
@@ -1458,8 +1473,37 @@ describe("OfferFormPage (V4)", () => {
       }),
       '"offer-rev-inv"',
       expect.any(String),
-      undefined
     );
+  });
+
+  test("updates the article and quantity of an existing inventory option without sending its display unit", async () => {
+    const repository = createMockRepository();
+    const existing = {
+      ...mockOffer,
+      composition: { slots: [{ ...mockOffer.composition.slots[0], options: [{
+        optionId: "inventory-option", sourceType: "INVENTORY_ITEM" as const, inventoryItemId: "water",
+        displayName: "Bebida individual", status: "ACTIVE" as const, quantity: 1, unit: "ml",
+      }] }] },
+    };
+    repository.getOffer.mockResolvedValueOnce({ data: existing, etag: '"inventory-offer"' });
+    repository.listInventoryItems.mockResolvedValue({
+      data: [{ id: "juice", name: "Jugo natural", unit: "L" }],
+      meta: { page: 1, pageSize: 10, total: 1, totalPages: 1 },
+    });
+    renderComponent(repository, "/entries/entry-1/offers/offer-1/edit");
+    await waitForOfferFormLoaded();
+    fireEvent.click(screen.getByRole("button", { name: "Editar opción Bebida individual" }));
+    fireEvent.click(screen.getByRole("button", { name: /Elegir artículo de inventario/ }));
+    const result = await screen.findByRole("row", { name: /Jugo natural/ });
+    fireEvent.click(within(result).getByRole("button", { name: "Asignar" }));
+    fireEvent.change(screen.getByLabelText("Cantidad del artículo"), { target: { value: "2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar opción" }));
+    fireEvent.click(screen.getByRole("button", { name: "Guardar oferta" }));
+    await waitFor(() => expect(repository.updateOffer).toHaveBeenCalledWith("offer-1", {
+      composition: { slots: [{ slotId: "slot-1", options: [{
+        optionId: "inventory-option", sourceType: "INVENTORY_ITEM", inventoryItemId: "juice", quantity: 2,
+      }] }] },
+    }, '"inventory-offer"', expect.any(String)));
   });
 
   test("validates when a slot has no options", async () => {
@@ -1553,6 +1597,7 @@ describe("OfferFormPage (V4)", () => {
 
     const saveButton = await screen.findByRole("button", { name: "Guardar oferta" });
     await waitFor(() => expect(saveButton).toBeEnabled());
+    fireEvent.change(screen.getByLabelText(/Precio base/), { target: { value: "175" } });
     fireEvent.click(saveButton);
 
     expect(
@@ -1884,6 +1929,7 @@ describe("OfferFormPage (V4)", () => {
       stages: [
         {
           attemptId: "att-offer-patch-1",
+          contractVersion: "10.0.0",
           operationKind: "offer.patch",
           method: "PATCH",
           endpointPath: "/menu/offers/offer-1",
@@ -1963,19 +2009,21 @@ describe("OfferFormPage (V4)", () => {
       }),
       '"offer-rev-1"',
       idempotencyKey,
-      undefined
     );
 
     // Navigates successfully
     expect(await screen.findByText("Vista de ofertas")).toBeVisible();
   });
 
-  test("does not send recipeRevision in create or update draft JSON payloads (Invariant 5)", async () => {
+  test("does not send recipeRevision in the update draft JSON payloads (Invariant 5)", async () => {
     const repository = createMockRepository();
     renderComponent(repository, "/entries/entry-1/offers/offer-1/edit");
     await waitForOfferFormLoaded();
 
     const saveButton = await screen.findByRole("button", { name: "Guardar oferta" });
+    fireEvent.click(screen.getByRole("button", { name: "Editar opción Hamburguesa Doble" }));
+    fireEvent.change(screen.getByLabelText("Nombre mostrado"), { target: { value: "Hamburguesa Especial" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar opción" }));
     fireEvent.click(saveButton);
 
     await waitFor(() => {
@@ -1983,12 +2031,9 @@ describe("OfferFormPage (V4)", () => {
     });
 
     const updatePayload = repository.updateOffer.mock.calls[0][1];
-    expect(updatePayload).toBeDefined();
-    for (const slot of updatePayload.composition?.slots ?? []) {
-      for (const opt of slot.options ?? []) {
-        expect(opt).not.toHaveProperty("recipeRevision");
-      }
-    }
+    const option = updatePayload.composition?.slots[0]?.options?.[0];
+    expect(option).toMatchObject({ displayName: "Hamburguesa Especial" });
+    expect(option).not.toHaveProperty("recipeRevision");
   });
 
   test("omits recipeId in PATCH when existing recipe option was not re-selected, but includes it upon explicit selection of the same or another recipe (O13, O14, O35)", async () => {
@@ -2029,6 +2074,7 @@ describe("OfferFormPage (V4)", () => {
     fireEvent.click(screen.getByRole("button", { name: /Elegir receta/ }));
     // Cancel recipe picker without selecting
     fireEvent.click(within(screen.getByRole("dialog", { name: /Elegir receta ·/ })).getByRole("button", { name: "Volver a la opción" }));
+    fireEvent.change(screen.getByLabelText("Nombre mostrado"), { target: { value: "Hamburguesa sin reasignar" } });
     fireEvent.click(screen.getByRole("button", { name: "Guardar opción" }));
     fireEvent.click(screen.getByRole("button", { name: "Guardar oferta" }));
 
@@ -2036,6 +2082,7 @@ describe("OfferFormPage (V4)", () => {
       expect(repository2.updateOffer).toHaveBeenCalledTimes(1);
     });
     const call2Option = repository2.updateOffer.mock.calls[0][1].composition?.slots?.[0]?.options?.[0];
+    expect(call2Option).toMatchObject({ displayName: "Hamburguesa sin reasignar" });
     expect(call2Option).not.toHaveProperty("recipeId");
 
     // Step C: Explicitly select the same recipe ("rec-1") -> sets intent and includes recipeId
@@ -2228,7 +2275,6 @@ describe("OfferFormPage (V4)", () => {
             {
               name: "Entrada",
               quantity: 1,
-              course: null,
               options: [
                 {
                   sourceType: "RECIPE",

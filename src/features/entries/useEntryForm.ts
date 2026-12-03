@@ -9,11 +9,13 @@ import type {
   MenuEntryDetail,
   MenuRepository,
 } from "../../application/catalog";
+import { CatalogImageChangedError, replaceCatalogImage } from "../../application/replaceCatalogImage";
 import { invalidateCatalogEntries } from "../../application/catalogCache";
 import { isStrongEntryVersion } from "../../application/entryVersion";
 import {
   OperationRetryBlockedError,
   PreSendStorageError,
+  buildOperationStorageKey,
   createOperationAttemptController,
   getOrCreateTabId,
   sealJsonPayload,
@@ -46,9 +48,18 @@ export function buildEntryCreateScope(): OperationFlowScope {
 }
 
 interface EntryCreationDraft extends EntryCreateDraft { imageFile?: File | null }
+type EntryFormDraft = EntryCreateDraft & { status?: EntryStatus };
+type EntryEditDraft = {
+  fields: EntryFormDraft;
+  file: File | null;
+  etag?: string;
+  expectedImage?: NonNullable<MenuEntryDetail["image"]> | null;
+  dataConfirmed?: boolean;
+  dataPending?: boolean;
+};
 
 export type Stage = "idle" | "upload" | "persist";
-const emptyDraft: EntryUpdateDraft = {
+const emptyDraft: EntryFormDraft = {
   brandName: "",
   description: "",
   categoryIds: [],
@@ -62,7 +73,7 @@ function compareCategoryIds(left: string, right: string): number {
   return left < right ? -1 : 1;
 }
 
-function draftFrom(entry: MenuEntryDetail): EntryUpdateDraft {
+function draftFrom(entry: MenuEntryDetail): EntryFormDraft {
   return {
     brandName: entry.brandName,
     description: entry.description,
@@ -72,7 +83,7 @@ function draftFrom(entry: MenuEntryDetail): EntryUpdateDraft {
 }
 
 function validateDraft(
-  draft: EntryUpdateDraft,
+  draft: EntryFormDraft,
   editing: boolean,
   file: File | null,
   imageError: string,
@@ -103,7 +114,7 @@ function validateDraft(
 
 export type EntryFormRepository = Pick<
   MenuRepository,
-  "listCategories" | "getEntry" | "uploadEntryImage" | "createEntry" | "updateEntry"
+  "listCategories" | "getEntry" | "uploadEntryImage" | "createEntry" | "updateEntry" | "getMenuImage" | "replaceMenuImage"
 >;
 
 export function useEntryForm(
@@ -111,19 +122,24 @@ export function useEntryForm(
   routeEntryId: string | undefined,
   onSaved: (receipt: LocalSaveReceipt) => Promise<void>,
   providedStorage?: PendingOperationStorageAdapter,
+  loadCategories = true,
 ) {
   const [fallbackStorage] = useState(createIndexedDbPendingOperationStorage);
   const storage = providedStorage ?? fallbackStorage;
+  const editScope = useRef<OperationFlowScope | null>(null);
+  const restoredEditVersion = useRef<string>();
+  const expectedEditImage = useRef<MenuEntryDetail["image"]>();
   const [confirmedEntryId, setConfirmedEntryId] = useState<string>();
   const entryId = routeEntryId ?? confirmedEntryId;
   const [infoNotice, setInfoNotice] = useState("");
-  const [draft, setDraft] = useState<EntryUpdateDraft>(emptyDraft);
-  const baseDraft = useRef<EntryUpdateDraft>(emptyDraft);
+  const [draft, setDraft] = useState<EntryFormDraft>(emptyDraft);
+  const baseDraft = useRef<EntryFormDraft>(emptyDraft);
   const baseFile = useRef<File | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const fileRef = useRef<File | null>(null);
   fileRef.current = file;
   const [imageError, setImageError] = useState("");
+  const [showCurrentImage, setShowCurrentImage] = useState(false);
   const [imageValidating, setImageValidating] = useState(false);
   const [failure, setFailure] = useState<EntryFailure | null>(null);
   const [failureEpoch, setFailureEpoch] = useState(0);
@@ -144,7 +160,6 @@ export function useEntryForm(
   const validationRun = useRef(0);
   const validationPending = useRef(false);
   const uploaded = useRef<{ file: File; id: string } | null>(null);
-  const uploadIdempotencyKeyRef = useRef<string | null>(null);
   const reviewController = useRef<AbortController | null>(null);
   const lastRawErrorRef = useRef<unknown>(null);
   const controllerRef = useRef<OperationAttemptController<
@@ -155,11 +170,11 @@ export function useEntryForm(
   const onLoaded = useCallback((entry: MenuEntryDetail) => {
     if (!loaded.current) {
       baseDraft.current = draftFrom(entry);
-      setDraft(draftFrom(entry));
+      if (!userEdited.current) setDraft(draftFrom(entry));
       loaded.current = true;
     }
   }, []);
-  const resources = useEntryResources(repository, routeEntryId, onLoaded);
+  const resources = useEntryResources(repository, routeEntryId, onLoaded, loadCategories);
 
   function getOrInitController(
     overrideFile?: File | null,
@@ -311,7 +326,32 @@ export function useEntryForm(
   useEffect(() => {
     mounted.current = true;
 
-    if (!routeEntryId) {
+    let active = true;
+    if (routeEntryId) {
+      const scope = { tabId: getOrCreateTabId(), formKind: "entry-edit-draft", resourceKey: routeEntryId };
+      editScope.current = scope;
+      setRecoveryReady(false);
+      void storage.getRecord<EntryEditDraft>(scope).then((record) => {
+        if (!active) return;
+        setRecoveryReady(true);
+        if (!record) return;
+        const restored = record.editableDraft;
+        if (restored.dataPending !== false && !restored.dataConfirmed) {
+          userEdited.current = true;
+          restoredEditVersion.current = restored.etag;
+          setDraft(restored.fields);
+        }
+        expectedEditImage.current = restored.expectedImage;
+        setFile(restored.file);
+        fileRef.current = restored.file;
+        setInfoNotice(restored.dataConfirmed && restored.file
+          ? "Los datos se guardaron. El reemplazo de imagen sigue pendiente."
+          : "Recuperamos los cambios pendientes de esta entrada. Revisa el formulario antes de guardar.");
+      }).catch(() => {
+        if (active) setFailure(entryFailure(new Error("No pudimos recuperar los cambios pendientes de esta entrada.")));
+      });
+    } else {
+      editScope.current = null;
       setRecoveryReady(false);
       const controller = getOrInitController();
       void controller
@@ -321,6 +361,7 @@ export function useEntryForm(
     }
 
     return () => {
+      active = false;
       mounted.current = false;
       validationRun.current += 1;
       reviewController.current?.abort();
@@ -328,7 +369,7 @@ export function useEntryForm(
       // A subsequent effect setup needs a live controller, including StrictMode.
       controllerRef.current = null;
     };
-  }, [routeEntryId, recoveryRetry]);
+  }, [routeEntryId, recoveryRetry, storage]);
 
   useEffect(() => {
     const controller = controllerRef.current;
@@ -400,8 +441,9 @@ export function useEntryForm(
       await validateEntryImage(selected);
       if (mounted.current && validationRun.current === run) {
         uploaded.current = null;
-        uploadIdempotencyKeyRef.current = null;
         fileRef.current = selected;
+        setShowCurrentImage(false);
+        expectedEditImage.current = resources.entry?.image;
         setFile(selected);
         clearField("image");
         if (!entryId) {
@@ -422,17 +464,6 @@ export function useEntryForm(
     }
   }
 
-  async function imageIdForSave(): Promise<string | undefined> {
-    if (!file) return undefined;
-    if (uploaded.current?.file === file) return uploaded.current.id;
-    setStage("upload");
-    const key = uploadIdempotencyKeyRef.current ?? crypto.randomUUID();
-    uploadIdempotencyKeyRef.current = key;
-    const id = await repository.uploadEntryImage(file, key);
-    uploaded.current = { file, id };
-    return id;
-  }
-
   function checkBeforeSave(): EntryFailure | null {
     const invalid = validateDraft(
       draft,
@@ -442,12 +473,13 @@ export function useEntryForm(
       validationPending.current,
     );
     if (invalid) return invalid;
-    if (!resources.categoriesReady)
+    if (loadCategories && !resources.categoriesReady &&
+      (!entryId || !sameDraft(draft.categoryIds, resources.entry?.categoryIds)))
       return localFieldFailure(
         "categoryIds",
         "Espera a que carguen las categorías o decide continuar sin añadirlas.",
       );
-    if (entryId && !isStrongEntryVersion(resources.entry?.etag))
+    if (entryId && resources.entry && Object.keys(entryChanges(resources.entry)).length > 0 && !isStrongEntryVersion(resources.entry.etag))
       return entryFailure(
         new Error(
           "No pudimos comprobar la versión de la entrada. Consulta sus datos actuales antes de guardar.",
@@ -456,20 +488,17 @@ export function useEntryForm(
     return null;
   }
 
-  async function persist(imageId: string | undefined) {
-    if (!entryId) return;
-    const identity = {
-      brandName: draft.brandName.trim(),
-      description: draft.description.trim(),
-      categoryIds: [...draft.categoryIds],
-    };
-    const statusChanged = resources.entry?.status !== draft.status;
-    const update: EntryUpdateDraft = {
-      ...identity,
-      ...(statusChanged ? { status: draft.status } : {}),
-      ...(imageId ? { imageId } : {}),
-    };
-    await repository.updateEntry(entryId, update, resources.entry?.etag ?? "");
+  function entryChanges(current: MenuEntryDetail): EntryUpdateDraft {
+    if (current.status === "ARCHIVED" && draft.status === "INACTIVE") return { status: "INACTIVE" };
+    if (current.status === "ARCHIVED") return {};
+    const update: EntryUpdateDraft = {};
+    if (draft.brandName.trim() !== current.brandName) update.brandName = draft.brandName.trim();
+    if (draft.description.trim() !== current.description) update.description = draft.description.trim();
+    if (!sameDraft([...draft.categoryIds].sort(compareCategoryIds), [...current.categoryIds].sort(compareCategoryIds))) {
+      update.categoryIds = [...draft.categoryIds];
+    }
+    if (draft.status !== current.status) update.status = draft.status;
+    return update;
   }
 
   function saveFailure(error: unknown, attempted: Stage) {
@@ -511,21 +540,129 @@ export function useEntryForm(
   }
 
   async function saveExistingEntry(id: string) {
-    let attempted: Stage = "upload";
-    try {
-      const imageId = await imageIdForSave();
-      if (!mounted.current) return;
-      attempted = "persist";
+    const progress: { stage: Stage } = { stage: "persist" };
+    let savedData = false;
+    let savedImage = false;
+    let current = resources.entry!;
+    const update = entryChanges(current);
+    const hasChangesToSave = Object.keys(update).length > 0;
+    const scope = editScope.current;
+    const isCurrent = () => mounted.current && editScope.current === scope;
+    function assertCurrent() {
+      if (!isCurrent()) throw new DOMException("La edición ya se cerró.", "AbortError");
+    }
+    async function preservePending(fields: EntryFormDraft, pendingFile: File | null, etag?: string) {
+      if (!scope) return;
+      const now = Date.now();
+      try {
+        await storage.saveRecord<EntryEditDraft>({
+          storageKey: buildOperationStorageKey(scope), scope, createdAt: now, updatedAt: now,
+          currentStageIndex: 0, stages: [], confirmedImageId: null, ifMatch: null,
+          editableDraft: {
+            fields, file: pendingFile, etag, expectedImage: expectedEditImage.current ?? current.image,
+            dataConfirmed: savedData, dataPending: hasChangesToSave && !savedData,
+          },
+          currentDraftVersion: 1, submittedDraftVersion: 0,
+        });
+      } catch {
+        if (isCurrent()) setInfoNotice("El navegador no pudo conservar el borrador para una recarga.");
+      }
+    }
+    async function replaceImage() {
+      if (!file) return;
+      progress.stage = "upload";
+      setStage("upload");
+      const image = await replaceCatalogImage(repository, expectedEditImage.current ?? current.image, file, isCurrent);
+      assertCurrent();
+      current = { ...current, image };
+      expectedEditImage.current = undefined;
+      resources.setEntry(current);
+      setFile(null);
+      setShowCurrentImage(false);
+      fileRef.current = null;
+      savedImage = true;
+      invalidateCatalogEntries(repository);
+    }
+    function markPersisting() {
+      progress.stage = "persist";
       setStage("persist");
-      await persist(imageId);
+    }
+
+    function versionConflict() {
+      return Object.assign(new Error("La entrada cambió desde que la abriste."), { response: { status: 412 } });
+    }
+
+    async function replaceBeforeArchive() {
+      const beforeReplacement = draftFrom(current);
+      if (restoredEditVersion.current && restoredEditVersion.current !== current.etag) throw versionConflict();
+      await replaceImage();
+      assertCurrent();
+      markPersisting();
+      await preservePending(draft, null, restoredEditVersion.current ?? current.etag);
+      assertCurrent();
+      const refreshed = await repository.getEntry(id);
+      assertCurrent();
+      if (!sameDraft(beforeReplacement, draftFrom(refreshed)) || !isStrongEntryVersion(refreshed.etag)) {
+        throw versionConflict();
+      }
+      current = refreshed;
+      restoredEditVersion.current = undefined;
+      resources.setEntry(current);
+      await preservePending(draft, null, current.etag);
+    }
+
+    async function persistChanges() {
+      markPersisting();
+      const updated = await repository.updateEntry(id, update, restoredEditVersion.current ?? current.etag ?? "");
+      assertCurrent();
+      current = updated;
+      restoredEditVersion.current = undefined;
+      resources.setEntry(current);
+      baseDraft.current = draftFrom(current);
+      savedData = true;
+      invalidateCatalogEntries(repository);
+      if (file && !savedImage) await preservePending(draftFrom(current), file, current.etag);
+    }
+
+    async function reportEditFailure(error: unknown) {
+      if (!isCurrent()) return;
+      if (error instanceof CatalogImageChangedError) {
+        resources.setEntry({ ...current, image: error.image });
+        expectedEditImage.current = error.image;
+        setShowCurrentImage(true);
+        setFailure({ ...entryFailure(error), message: error.message });
+        await preservePending(savedData ? draftFrom(current) : draft, file, restoredEditVersion.current ?? current.etag);
+      } else if (progress.stage === "upload") {
+        const imageFailure = entryFailure(error);
+        setFailure({ ...imageFailure, kind: imageFailure.kind === "conflict" ? "validation" : imageFailure.kind });
+      } else {
+        saveFailure(error, progress.stage);
+      }
+      if (!isCurrent()) return;
+      if (savedData) setInfoNotice("Los datos se guardaron. El reemplazo de imagen sigue pendiente.");
+      else if (savedImage) setInfoNotice("La imagen se reemplazó. Los cambios de la entrada siguen pendientes.");
+    }
+
+    try {
+      if (file) await preservePending(draft, file, restoredEditVersion.current ?? current.etag);
+      assertCurrent();
+      if (update.status === "ARCHIVED" && file) await replaceBeforeArchive();
+      assertCurrent();
+      if (hasChangesToSave) await persistChanges();
+      assertCurrent();
+      if (!savedImage) await replaceImage();
+      assertCurrent();
+      await discardPendingEdit().catch(() => {});
     } catch (error: unknown) {
-      if (mounted.current) saveFailure(error, attempted);
+      await reportEditFailure(error);
       return;
     } finally {
-      saving.current = false;
-      if (mounted.current) setStage("idle");
+      if (isCurrent()) {
+        saving.current = false;
+        setStage("idle");
+      }
     }
-    if (!mounted.current) return;
+    if (!isCurrent()) return;
     saveSucceeded.current = true;
     invalidateCatalogEntries(repository);
     await finishNavigation({ receiptId: crypto.randomUUID(), entity: "entry", entityId: id, label: draft.brandName.trim(), action: "updated" });
@@ -653,13 +790,35 @@ export function useEntryForm(
     }
   }
 
-  function acceptReview(keepDraft: boolean) {
+  async function discardPendingEdit() {
+    const scope = editScope.current;
+    if (scope) await storage.deleteRecord(scope);
+  }
+
+  async function acceptReview(keepDraft: boolean) {
     if (reviewLoading || !review || !isStrongEntryVersion(review.etag)) return;
+    if (!keepDraft) {
+      setReviewLoading(true);
+      setReviewError("");
+      try {
+        await discardPendingEdit();
+      } catch {
+        if (mounted.current) setReviewError("No pudimos descartar el borrador guardado. Vuelve a intentarlo.");
+        return;
+      } finally {
+        if (mounted.current) setReviewLoading(false);
+      }
+      if (!mounted.current) return;
+    }
     resources.setEntry(review);
+    restoredEditVersion.current = undefined;
     if (!keepDraft) {
       baseDraft.current = draftFrom(review);
       setDraft(draftFrom(review));
       setFile(null);
+      fileRef.current = null;
+      expectedEditImage.current = undefined;
+      setShowCurrentImage(false);
       uploaded.current = null;
       validationRun.current += 1;
       validationPending.current = false;
@@ -681,11 +840,16 @@ export function useEntryForm(
     infoNotice,
     navigationFailed,
     recoveryReady,
-    retryRecovery: () => setRecoveryRetry(value => value + 1),
+    retryRecovery: () => {
+      setFailure(null);
+      setRecoveryRetry(value => value + 1);
+    },
     finishNavigation: () => { if (confirmedReceipt.current) return finishNavigation(confirmedReceipt.current); },
     draft,
     file,
     imageError,
+    showCurrentImage,
+    hasDataChanges: Boolean(resources.entry && Object.keys(entryChanges(resources.entry)).length),
     imageValidating,
     failure,
     failureEpoch,
@@ -702,6 +866,7 @@ export function useEntryForm(
     saveSucceeded: saveSucceeded.current,
     abandon: () => {
       saveSucceeded.current = false;
+      void discardPendingEdit().catch(() => {});
       if (controllerRef.current) {
         void controllerRef.current.abandonFlow().catch(() => {});
       }
