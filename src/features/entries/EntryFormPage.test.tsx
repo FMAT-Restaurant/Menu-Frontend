@@ -659,9 +659,41 @@ test("review failure and weak versions preserve the draft, then the user may ado
   fireEvent.click(screen.getByRole("button", { name: "Revisar entrada actual" }));
   await screen.findByText("Versión vigente");
   fireEvent.click(screen.getByRole("button", { name: "Usar datos actuales" }));
-  expect(screen.getByLabelText("Nombre comercial")).toHaveValue("Versión vigente");
+  await waitFor(() => expect(screen.getByLabelText("Nombre comercial")).toHaveValue("Versión vigente"));
   expect(screen.getByRole("button", { name: "Seleccionar otra imagen" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Guardar cambios" })).toBeEnabled();
+});
+
+test("using the current entry after a conflict waits for the pending draft and image to be discarded", async () => {
+  const api = repository();
+  const opening = { ...entry, image: currentImage };
+  const latest = { ...opening, description: "Descripción editada por otra persona", etag: '"entry-rev-2"' };
+  api.getEntry.mockResolvedValueOnce(opening).mockResolvedValue(latest);
+  api.updateEntry.mockRejectedValueOnce(rejected(412));
+  const storage = createIndexedDbPendingOperationStorage({ idbFactory: createControllableIndexedDbHarness().factory });
+  jest.spyOn(storage, "deleteRecord").mockRejectedValueOnce(new Error("No se pudo abrir IndexedDB"));
+  const path = "/entries/entry-1/edit";
+  const view = renderPage(api, path, undefined, storage);
+  await screen.findByDisplayValue(entry.brandName);
+  await chooseValidImage();
+  fireEvent.change(screen.getByLabelText("Descripción"), { target: { value: "Mi borrador descartado" } });
+  fireEvent.click(screen.getByRole("button", { name: "Reemplazar imagen" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Revisar entrada actual" }));
+  const adopt = await screen.findByRole("button", { name: "Usar datos actuales" });
+  await waitFor(() => expect(adopt).toBeEnabled());
+  fireEvent.click(adopt);
+  expect(await screen.findByText("No pudimos descartar el borrador guardado. Vuelve a intentarlo.")).toBeVisible();
+  expect(screen.getByLabelText("Descripción")).toHaveValue("Mi borrador descartado");
+  fireEvent.click(adopt);
+  await waitFor(() => expect(screen.getByLabelText("Descripción")).toHaveValue(latest.description));
+  view.unmount();
+
+  renderPage(api, path, undefined, storage);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Guardar cambios" })).toBeEnabled());
+  expect(screen.getByLabelText("Descripción")).toHaveValue(latest.description);
+  expect(screen.queryByText("hamburguesa.png")).not.toBeInTheDocument();
+  expect(api.updateEntry).toHaveBeenCalledTimes(1);
+  expect(api.replaceMenuImage).not.toHaveBeenCalled();
 });
 
 test("a pending review cannot replace the draft with a previously reviewed version", async () => {
@@ -682,7 +714,7 @@ test("a pending review cannot replace the draft with a previously reviewed versi
   expect(screen.getByLabelText("Nombre comercial")).toHaveValue("Bowl");
   await act(async () => current.resolve({ ...entry, brandName: "Segunda consulta", etag: '"rev-3"' }));
   fireEvent.click(screen.getByRole("button", { name: "Usar datos actuales" }));
-  expect(screen.getByLabelText("Nombre comercial")).toHaveValue("Segunda consulta");
+  await waitFor(() => expect(screen.getByLabelText("Nombre comercial")).toHaveValue("Segunda consulta"));
 });
 
 test.each([undefined, 'W/"rev-1"'])("an invalid opening version %p requires explicit review before adopting another ETag", async (etag) => {
@@ -1057,7 +1089,7 @@ test("conflict review displays server image URL, reference, or absence alongside
   expect(within(reviewSection).getByRole("img", { name: "Imagen actual de la entrada en el servidor" })).toHaveAttribute("src", "https://example.com/remote.png");
   expect(within(reviewSection).getByText(/Archivo local: hamburguesa\.png/)).toBeVisible();
   fireEvent.click(within(reviewSection).getByRole("button", { name: "Usar datos actuales" }));
-  expect(screen.getByRole("button", { name: "2 categorías seleccionadas" })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "2 categorías seleccionadas" })).toBeVisible();
   fireEvent.change(screen.getByLabelText("Descripción"), { target: { value: "Descripción revisada" } });
   fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
   await waitFor(() => expect(api.updateEntry).toHaveBeenCalledTimes(2));

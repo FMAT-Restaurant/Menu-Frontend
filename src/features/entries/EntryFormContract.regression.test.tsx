@@ -97,9 +97,14 @@ test("keeps the pending image after reloading and lets a user with image permiss
   }
 });
 
-test("replaces the image before archiving and uses the entry ETag refreshed after the replacement", async () => {
+test.each([false, true])("refreshes the entry after replacing its image before archiving (concurrent edit: %s)", async (concurrentEdit) => {
   const updatedImage = { ...image, url: "/replacement.png" };
-  const refreshed = { ...entry, image: updatedImage, etag: '"entry-2"' };
+  const refreshed = {
+    ...entry,
+    description: concurrentEdit ? "Cambio de otra persona" : entry.description,
+    image: updatedImage,
+    etag: '"entry-2"',
+  };
   const repository = {
     listCategories: jest.fn(),
     getEntry: jest.fn().mockResolvedValueOnce(entry).mockResolvedValue(refreshed),
@@ -128,11 +133,18 @@ test("replaces the image before archiving and uses the entry ETag refreshed afte
     const submit = await screen.findByRole("button", { name: "Reemplazar imagen" });
     await waitFor(() => expect(submit).toBeEnabled());
     fireEvent.click(submit);
-    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    if (concurrentEdit) {
+      expect(await screen.findByRole("button", { name: "Revisar entrada actual" })).toBeVisible();
+      expect(screen.getByText("La imagen se reemplazó. Los cambios de la entrada siguen pendientes.")).toBeVisible();
+      expect(repository.updateEntry).not.toHaveBeenCalled();
+      expect(onSaved).not.toHaveBeenCalled();
+    } else {
+      await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+      expect(repository.updateEntry).toHaveBeenCalledWith(entry.id, { status: "ARCHIVED" }, '"entry-2"');
+      expect(repository.getEntry.mock.invocationCallOrder[1]).toBeLessThan(repository.updateEntry.mock.invocationCallOrder[0]);
+    }
     expect(repository.replaceMenuImage).toHaveBeenCalledWith(image.id, file, '"image-1"');
-    expect(repository.updateEntry).toHaveBeenCalledWith(entry.id, { status: "ARCHIVED" }, '"entry-2"');
     expect(repository.replaceMenuImage.mock.invocationCallOrder[0]).toBeLessThan(repository.getEntry.mock.invocationCallOrder[1]);
-    expect(repository.getEntry.mock.invocationCallOrder[1]).toBeLessThan(repository.updateEntry.mock.invocationCallOrder[0]);
   } finally {
     view.unmount();
     for (const [name, descriptor] of descriptors) {

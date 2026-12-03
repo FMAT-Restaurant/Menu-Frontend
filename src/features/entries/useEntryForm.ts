@@ -768,14 +768,35 @@ export function useEntryForm(
     }
   }
 
-  function acceptReview(keepDraft: boolean) {
+  async function discardPendingEdit() {
+    const scope = editScope.current;
+    if (scope) await storage.deleteRecord(scope);
+  }
+
+  async function acceptReview(keepDraft: boolean) {
     if (reviewLoading || !review || !isStrongEntryVersion(review.etag)) return;
+    if (!keepDraft) {
+      setReviewLoading(true);
+      setReviewError("");
+      try {
+        await discardPendingEdit();
+      } catch {
+        if (mounted.current) setReviewError("No pudimos descartar el borrador guardado. Vuelve a intentarlo.");
+        return;
+      } finally {
+        if (mounted.current) setReviewLoading(false);
+      }
+      if (!mounted.current) return;
+    }
     resources.setEntry(review);
     restoredEditVersion.current = undefined;
     if (!keepDraft) {
       baseDraft.current = draftFrom(review);
       setDraft(draftFrom(review));
       setFile(null);
+      fileRef.current = null;
+      expectedEditImage.current = undefined;
+      setShowCurrentImage(false);
       uploaded.current = null;
       validationRun.current += 1;
       validationPending.current = false;
@@ -820,7 +841,7 @@ export function useEntryForm(
     saveSucceeded: saveSucceeded.current,
     abandon: () => {
       saveSucceeded.current = false;
-      if (editScope.current) void storage.deleteRecord(editScope.current).catch(() => {});
+      void discardPendingEdit().catch(() => {});
       if (controllerRef.current) {
         void controllerRef.current.abandonFlow().catch(() => {});
       }
