@@ -10,12 +10,13 @@ interface Props {
   validating: boolean;
   error: string;
   disabled: boolean;
+  showCurrentImage?: boolean;
   onSelect(file: File): void;
 }
 
 function imageLabels(file: File | null, editing: boolean) {
   if (file) return { action: "Cambiar imagen", help: file.name };
-  if (editing) return { action: "Reemplazar imagen", help: "Si no seleccionas otra imagen, se conservará la actual." };
+  if (editing) return { action: "Seleccionar otra imagen", help: "Si no seleccionas otra imagen, se conservará la actual." };
   return { action: "Seleccionar imagen", help: "Imagen obligatoria para la nueva entrada." };
 }
 
@@ -29,11 +30,11 @@ function ImageContent({ source, broken, reference }: Readonly<{ source: string; 
   return <span>Selecciona una imagen de referencia</span>;
 }
 
-export function EntryImageField({ loading = false, file, entry, validating, error, disabled, onSelect }: Readonly<Props>) {
+export function EntryImageField({ loading = false, file, entry, validating, error, disabled, showCurrentImage = false, onSelect }: Readonly<Props>) {
   const input = useRef<HTMLInputElement>(null);
   const [preview, setPreview] = useState("");
   const [broken, setBroken] = useState(false);
-  const source = preview || entry?.image?.thumbnailUrl || entry?.image?.url || "";
+  const source = (!showCurrentImage && preview) || entry?.image?.thumbnailUrl || entry?.image?.url || "";
   const labels = imageLabels(file, Boolean(entry));
 
   useEffect(() => {

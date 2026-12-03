@@ -25,7 +25,7 @@ const validRecipeDetail = {
   name: "Hamburguesa",
   description: "Clásica",
   instructions: "Cocinar carne",
-  supplies: [],
+  ingredients: [],
 };
 
 test("rejects an incomplete entry list before the UI consumes it", async () => {
@@ -196,7 +196,7 @@ test("updates offer status directly using opening strong ETag and Idempotency-Ke
     {
       method: "patch",
       url: "/menu/offers/offer-1",
-      body: { presentationTag: "Combo", status: "ACTIVE" },
+      body: { status: "ACTIVE" },
       ifMatch: '"offer-rev-1"',
       idempotencyKey: "11111111-1111-4111-8111-111111111111",
     },
@@ -872,7 +872,7 @@ test("lists recipes with query parameters and server pagination", async () => {
             id: "recipe-1",
             name: "Hamburguesa",
             description: "Clásica",
-            supplies: [],
+            ingredients: [],
           },
         ],
         meta: { page: 1, pageSize: 20, total: 1, totalPages: 1 },
@@ -906,7 +906,7 @@ test("gets a recipe by id with its HTTP ETag", async () => {
   };
   const adapter: AxiosAdapter = async (config) => ({
     config,
-    data: { data: recipeDetail },
+    data: { data: { ...recipeDetail, supplies: undefined, ingredients: recipeDetail.supplies } },
     headers: { etag: '"rec-1"' },
     status: 200,
     statusText: "OK",
@@ -928,6 +928,8 @@ test("creates a recipe with JSON body and Idempotency-Key", async () => {
     instructions: "Mezclar todo",
     supplies: [{ inventoryItemId: "item-2", quantity: 50 }],
   };
+  const { supplies, ...fields } = draft;
+  const body = { ...fields, ingredients: supplies };
   const idempotencyKey = "22222222-2222-4222-8222-222222222222";
   const adapter: AxiosAdapter = async (config) => {
     requests.push({
@@ -938,7 +940,7 @@ test("creates a recipe with JSON body and Idempotency-Key", async () => {
     });
     return {
       config,
-      data: { data: { id: "recipe-new", ...draft, supplies: [] } },
+      data: { data: { id: "recipe-new", ...body } },
       headers: { etag: '"rec-new"' },
       status: 201,
       statusText: "Created",
@@ -949,7 +951,7 @@ test("creates a recipe with JSON body and Idempotency-Key", async () => {
 
   expect(created.id).toBe("recipe-new");
   expect(requests).toEqual([
-    { method: "post", url: "/menu/recipes", data: draft, idempotencyKey },
+    { method: "post", url: "/menu/recipes", data: body, idempotencyKey },
   ]);
 });
 
@@ -966,6 +968,8 @@ test("updates a recipe using opening ETag directly without pre-GET", async () =>
     instructions: "Mezclar bien",
     supplies: [{ inventoryItemId: "item-2", quantity: 60 }],
   };
+  const { supplies, ...fields } = draft;
+  const body = { ...fields, ingredients: supplies };
   const adapter: AxiosAdapter = async (config) => {
     requests.push({
       method: config.method,
@@ -975,7 +979,7 @@ test("updates a recipe using opening ETag directly without pre-GET", async () =>
     });
     return {
       config,
-      data: { data: { id: "recipe-1", ...draft, supplies: [] } },
+      data: { data: { id: "recipe-1", ...body } },
       headers: { etag: '"rec-etag-2"' },
       status: 200,
       statusText: "OK",
@@ -988,7 +992,7 @@ test("updates a recipe using opening ETag directly without pre-GET", async () =>
     {
       method: "patch",
       url: "/menu/recipes/recipe-1",
-      data: draft,
+      data: body,
       ifMatch: '"rec-etag-1"',
     },
   ]);
@@ -1019,7 +1023,7 @@ test("handles concurrent recipe modification with 412 Precondition Failed, prese
             name: "Salsa en servidor",
             description: "Modificada por otro usuario",
             instructions: "Paso del servidor",
-            supplies: [],
+            ingredients: [],
           },
         },
         headers: { etag: `"${serverVersion}"` },
@@ -1040,7 +1044,7 @@ test("handles concurrent recipe modification with 412 Precondition Failed, prese
       }
       return {
         config,
-        data: { data: { id: "recipe-1", ...draft } },
+        data: { data: { id: "recipe-1", ...draft, supplies: undefined, ingredients: draft.supplies } },
         headers: { etag: '"v3"' },
         status: 200,
         statusText: "OK",

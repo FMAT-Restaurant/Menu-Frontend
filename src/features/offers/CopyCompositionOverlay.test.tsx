@@ -129,7 +129,7 @@ describe("CopyCompositionOverlay (V8)", () => {
     // Destination offer (offer-current with Combo tag) must not appear
     expect(screen.queryByText("Combo")).not.toBeInTheDocument();
 
-    expect(repository.listOffers).toHaveBeenCalledWith(undefined, 1, 100, expect.any(AbortSignal), "offer-current");
+    expect(repository.listOffers).toHaveBeenCalledWith(undefined, 1, 100, expect.any(AbortSignal), "offer-current", true);
   });
 
   test("renders fallback 'Sin etiqueta' when presentation tag is not provided", async () => {

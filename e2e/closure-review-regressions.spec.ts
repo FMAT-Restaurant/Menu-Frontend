@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { addSupply } from "./recipeSupplies";
 
 const recipe = { id: "recipe-1", name: "Receta base", description: "Preparación", instructions: "Cocinar",
-  supplies: [{ inventoryItemId: "item-1", quantity: 1, inventoryItem: { id: "item-1", name: "Insumo", unit: "kg" } }] };
+  ingredients: [{ inventoryItemId: "item-1", quantity: 1, inventoryItem: { id: "item-1", name: "Insumo", unit: "kg" } }] };
 
 test.beforeEach(async ({ page }) => {
   await page.route("**/api/v1/menu/entries/entry-1", route => route.fulfill({ json: { data: {
@@ -10,7 +10,7 @@ test.beforeEach(async ({ page }) => {
   } } }));
   await page.route("**/api/v1/menu/recipes?*", route => route.fulfill({ json: { data: [recipe],
     meta: { page: 1, pageSize: 50, total: 1, totalPages: 1 } } }));
-  await page.route("**/api/v1/items*", route => route.fulfill({ json: { items: [recipe.supplies[0].inventoryItem], total: 1, page: 1, limit: 20, totalPages: 1 } }));
+  await page.route("**/items*", route => route.fulfill({ json: { items: [recipe.ingredients[0].inventoryItem], total: 1, page: 1, limit: 20, totalPages: 1 } }));
 });
 
 async function openOption(page: Page, groupName = "Principal") {

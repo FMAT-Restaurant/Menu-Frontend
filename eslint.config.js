@@ -11,6 +11,7 @@ export default tseslint.config(
       ".playwright-browsers/**",
       "playwright-report/**",
       "test-results/**",
+      "docs/temp/**",
     ],
   },
   js.configs.recommended,

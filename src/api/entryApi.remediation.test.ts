@@ -82,7 +82,7 @@ test("an unexpected body ETag cannot substitute the missing HTTP version header"
   expect(adapter).toHaveBeenCalledTimes(1);
 });
 
-test("bounds reads, upload and persistence separately and lets the caller reuse an uploaded id", async () => {
+test("bounds reads, upload and persistence separately and keeps the uploaded id on creation only", async () => {
   const requests: { method?: string; url?: string; timeout?: number; data?: unknown }[] = [];
   const adapter: AxiosAdapter = async (config) => {
     requests.push({
@@ -92,7 +92,7 @@ test("bounds reads, upload and persistence separately and lets the caller reuse 
       data: config.data,
     });
     let data: unknown = { data: entry };
-    if (config.url === "/media/images") {
+    if (config.url === "/menu/media/images") {
       data = {
         data: {
           id: "uploaded-1",
@@ -133,13 +133,13 @@ test("bounds reads, upload and persistence separately and lets the caller reuse 
     },
     createKey,
   );
-  await api.updateEntry("entry-1", { ...draft, imageId }, current.etag ?? "");
-  await api.updateEntry("entry-1", { ...draft, imageId }, current.etag ?? "");
+  await api.updateEntry("entry-1", draft, current.etag ?? "");
+  await api.updateEntry("entry-1", draft, current.etag ?? "");
   expect(requests.map((request) => request.timeout)).toEqual([
     12000, 12000, 120000, 20000, 20000, 20000,
   ]);
   expect(
-    requests.filter((request) => request.url === "/media/images"),
+    requests.filter((request) => request.url === "/menu/media/images"),
   ).toHaveLength(1);
 
   const createReq = requests.find((r) => r.method === "post" && r.url === "/menu/entries");
@@ -157,11 +157,8 @@ test("bounds reads, upload and persistence separately and lets the caller reuse 
   expect(patchReqs).toHaveLength(2);
   for (const patchReq of patchReqs) {
     const patchPayload = typeof patchReq.data === "string" ? JSON.parse(patchReq.data) : patchReq.data;
-    expect(patchPayload).toEqual({
-      ...draft,
-      imageId: "uploaded-1",
-    });
-    expect(patchPayload.imageId).toBe("uploaded-1");
+    expect(patchPayload).toEqual(draft);
+    expect(patchPayload).not.toHaveProperty("imageId");
   }
 });
 
@@ -197,7 +194,7 @@ test("loads every category page with at most four concurrent later pages", async
   expect(maxActive).toBeLessThanOrEqual(4);
 });
 
-test("omitting or changing imageId in create or edit requests is detected and fails exact inspection", async () => {
+test("the create body carries imageId and an edit that tries to change it is rejected before transport", async () => {
   const requests: { method?: string; url?: string; data?: unknown }[] = [];
   const adapter: AxiosAdapter = async (config) => {
     requests.push({
@@ -218,16 +215,14 @@ test("omitting or changing imageId in create or edit requests is detected and fa
     { brandName: "Entrada", description: "Descripción", categoryIds: [], imageId: "uploaded-1" },
     "22222222-2222-4222-8222-222222222222",
   );
-  await api.updateEntry("entry-1", { ...draft, imageId: "uploaded-1" }, '"rev-1"');
+  await expect(api.updateEntry("entry-1", { ...draft, imageId: "uploaded-1" }, '"rev-1"')).rejects.toThrow("Reemplaza el archivo");
+  await api.updateEntry("entry-1", draft, '"rev-1"');
 
   const createBody = requests.find((r) => r.url === "/menu/entries")?.data as Record<string, unknown>;
   const editBody = requests.find((r) => r.url === "/menu/entries/entry-1")?.data as Record<string, unknown>;
 
   expect(createBody.imageId).toBe("uploaded-1");
-  expect(editBody.imageId).toBe("uploaded-1");
-
-  expect(createBody.imageId).not.toBe("wrong-id");
-  expect(createBody.imageId).not.toBeUndefined();
-  expect(editBody.imageId).not.toBe("wrong-id");
-  expect(editBody.imageId).not.toBeUndefined();
+  expect(editBody).toEqual(draft);
+  expect(editBody).not.toHaveProperty("imageId");
+  expect(requests).toHaveLength(2);
 });

@@ -15,7 +15,7 @@ Este repositorio contiene solo el cliente web. La API vive en `Menu-Backend` y l
 cp .env.example .env
 ```
 
-Las variables están documentadas en [`.env.example`](.env.example). Tanto `docker compose` como Vite leen `.env` automáticamente. Las URLs de la API se inyectan **en runtime** (`/runtime-config.js` → `window.MENU_CONFIG`), por lo que la misma imagen sirve para cualquier entorno; si se dejan vacías se usan rutas relativas al mismo origen.
+Las variables están documentadas en [`.env.example`](.env.example). Tanto `docker compose` como Vite leen `.env` automáticamente. Las URLs de la API se inyectan **en runtime** (`/runtime-config.js` → `window.MENU_CONFIG`). Si se dejan vacías, el origen del frontend debe enrutar `/api/v1/menu` y `/items` al gateway. Para otro origen o un proxy con prefijo, configura `INVENTORY_API_BASE_URL` con la base a la que se le añade `/items`.
 
 > No coloques secretos en estas variables: el navegador puede leerlas.
 
@@ -28,13 +28,13 @@ docker compose down                # detener
 
 El contenedor valida `API_BASE_URL` e `INVENTORY_API_BASE_URL` al arrancar (vacías o URL HTTP(S) sin query ni fragmento) y falla si no son válidas.
 
-Si la API está en otro origen, el backend debe permitir por CORS los headers `Authorization`, `If-Match` e `Idempotency-Key` y exponer `ETag` (`Access-Control-Expose-Headers: ETag`); sin eso no se pueden guardar ediciones.
+Si la API está en otro origen, la configuración de CORS debe permitir `Authorization`, `If-Match` e `Idempotency-Key` y exponer `ETag`, `Retry-After` y `Content-Disposition`. El cliente usa estas cabeceras para editar, reintentar y conservar el nombre del PDF.
 
 ## Desarrollo local
 
 ```sh
 npm ci
-npm run dev         # http://localhost:5173, proxy /api/v1 → MENU_API_PROXY_TARGET
+npm run dev         # http://localhost:5175, proxy de /api/v1 y /items a MENU_API_PROXY_TARGET
 npm run dev:mock    # http://127.0.0.1:5174, demo sin backend con datos en memoria
 ```
 
@@ -64,6 +64,19 @@ docker compose down
 ```
 
 Requiere `API_BASE_URL` e `INVENTORY_API_BASE_URL` vacías. Playwright no lee `.env`, así que las variables `PLAYWRIGHT_*` se pasan en el shell (en PowerShell: `$env:PLAYWRIGHT_BASE_URL = "..."`). Sin ellas, Playwright compila y levanta su propia vista previa en el puerto 5175.
+
+### Verificación de OpenAPI 10.0.0
+
+El gateway debe conservar `/api/v1/menu/media/images` al reenviar las solicitudes a Menu y exponer `/items` para Inventario. Las lecturas de metadatos y archivos son públicas. La carga y el reemplazo de imágenes requieren `menu:images:write`.
+
+```sh
+npm test -- --runTestsByPath src/api/openApi10.regression.test.ts src/features/carta/PrintableMenuPdf.regression.test.tsx src/features/entries/EntryFormContract.regression.test.tsx src/features/offers/OfferImageRetry.regression.test.tsx
+npm run test:e2e -- e2e/openapi-10-inventory.spec.ts e2e/printable-menu.spec.ts e2e/catalog-consultation.spec.ts
+```
+
+Las pruebas de contrato verifican que los cuerpos HTTP de recetas usen `ingredients`, que las opciones de oferta omitan `unit` y que el reemplazo de imágenes use el ETag de la imagen. En los formularios de edición, el botón principal se llama «Reemplazar imagen» cuando seleccionas un archivo. La carta muestra una vista previa del PDF del servidor y permite descargarlo.
+
+La búsqueda de insumos requiere una versión de Inventario que acepte `q`, `page` y `limit` en `GET /items`. La integración con Kong se verificó con la revisión `70dbbea` de Inventario.
 
 ## CI/CD
 

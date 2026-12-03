@@ -125,7 +125,7 @@ test.describe("Operation recovery across page reloads (e2e/operation-recovery.sp
       }),
     );
 
-    await page.route("**/api/v1/items*", (route) =>
+    await page.route("**/items*", (route) =>
       route.fulfill({
         json: { items: [{ id: "inv-papas", name: "Papas Criollas", unit: "kg" }], total: 1, page: 1, limit: 20, totalPages: 1 },
       }),
@@ -146,7 +146,7 @@ test.describe("Operation recovery across page reloads (e2e/operation-recovery.sp
         name: "Papas al Horno",
         description: "Al romero y sal marina",
         instructions: "Hornear 30 minutos a 200C",
-        supplies: [{ inventoryItemId: "inv-papas", quantity: 2 }],
+        ingredients: [{ inventoryItemId: "inv-papas", quantity: 2 }],
       };
       return route.fulfill({
         status: 201,
@@ -411,7 +411,7 @@ test.describe("Operation recovery across page reloads (e2e/operation-recovery.sp
                 id: "rec-1",
                 name: "Receta Hamburguesa",
                 description: "Carne angus sazonada",
-                supplies: [],
+                ingredients: [],
               },
             ],
             meta: { page: 1, pageSize: 12, total: 1, totalPages: 1 },
@@ -624,11 +624,7 @@ test.describe("Operation recovery across page reloads (e2e/operation-recovery.sp
           return route.abort("timedout");
         }
 
-        const updated = {
-          ...existingOffer,
-          presentationTag: body.presentationTag,
-          basePrice: body.basePrice,
-        };
+        const updated = { ...existingOffer, ...body };
 
         return route.fulfill({
           status: 200,
@@ -654,6 +650,7 @@ test.describe("Operation recovery across page reloads (e2e/operation-recovery.sp
     // 4. Verification of error and retry
     await expect(page.getByRole("alert").first()).toBeVisible();
     expect(patchRequests).toHaveLength(1);
+    expect(patchRequests[0].body).toEqual({ basePrice: 350 });
     const initialKey = patchRequests[0].key;
     const initialIfMatch = patchRequests[0].ifMatch;
     expect(initialKey).toBeTruthy();
@@ -676,6 +673,7 @@ test.describe("Operation recovery across page reloads (e2e/operation-recovery.sp
     await expect(page).toHaveURL("/entries/entry-1/offers");
     expect(patchRequests).toHaveLength(2);
     expect(patchRequests[1].key).toBe(initialKey);
+    expect(patchRequests[1].body).toEqual(patchRequests[0].body);
     expect(patchRequests[1].ifMatch).toBe('"rev-offer-orig"');
   });
 });

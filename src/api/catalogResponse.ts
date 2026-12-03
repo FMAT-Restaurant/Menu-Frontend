@@ -45,6 +45,7 @@ export class CatalogResponseError extends Error {
 export interface ContractValidationViolation {
   path: string;
   message: string;
+  code?: string;
 }
 
 export interface ContractErrorDetails {
@@ -56,6 +57,7 @@ export interface ContractErrorDetails {
 
 export interface ContractErrorPayload {
   message: string;
+  code?: string;
   details?: ContractErrorDetails;
 }
 
@@ -201,7 +203,7 @@ export function isSlotOptionDetail(value: unknown): value is SlotOptionDetail {
     return (
       nonEmptyString(value.inventoryItemId) &&
       positiveFiniteNumber(value.quantity) &&
-      nonEmptyString(value.unit) &&
+      (value.unit === undefined || nonEmptyString(value.unit)) &&
       value.recipeId === undefined &&
       value.recipeRevision === undefined
     );
@@ -425,17 +427,27 @@ export function offerDetailResponse(value: unknown): MenuOfferDetail {
 }
 
 export function recipePage(value: unknown): Page<RecipeSummary> {
-  if (!page(value, isRecipeSummary)) {
+  const mapped = record(value) && Array.isArray(value.data)
+    ? { ...value, data: value.data.map(mapRecipeIngredients) }
+    : value;
+  if (!page(mapped, isRecipeSummary)) {
     throw new CatalogResponseError("Respuesta de recetas inválida.", "recipes");
   }
-  return value;
+  return mapped;
+}
+
+function mapRecipeIngredients(value: unknown): unknown {
+  if (!record(value)) return value;
+  const { ingredients, ...recipe } = value;
+  return { ...recipe, supplies: ingredients };
 }
 
 export function recipeDetailResponse(value: unknown): RecipeDetail {
-  if (!dataEnvelope(value, isRecipeDetail)) {
+  const mapped = record(value) ? { ...value, data: mapRecipeIngredients(value.data) } : value;
+  if (!dataEnvelope(mapped, isRecipeDetail)) {
     throw new CatalogResponseError("Respuesta de receta inválida.", "recipes");
   }
-  return value.data;
+  return mapped.data;
 }
 
 export function recipeRevisionPage(value: unknown): Page<RecipeRevision> {
@@ -504,7 +516,7 @@ function parseViolations(value: unknown): ContractValidationViolation[] | undefi
     if (!record(item) || !nonEmptyString(item.path) || !nonEmptyString(item.message)) {
       return undefined;
     }
-    parsed.push({ path: item.path, message: item.message });
+    parsed.push({ path: item.path, message: item.message, ...(nonEmptyString(item.code) ? { code: item.code } : {}) });
   }
   return parsed;
 }
@@ -517,9 +529,8 @@ export function contractErrorResponse(value: unknown): ContractErrorPayload | nu
   if (!nonEmptyString(errorObj.message)) {
     return null;
   }
-  if (errorObj.details === undefined) {
-    return { message: errorObj.message.trim() };
-  }
+  const summary = { message: errorObj.message.trim(), ...(nonEmptyString(errorObj.code) ? { code: errorObj.code } : {}) };
+  if (errorObj.details === undefined) return summary;
   if (!record(errorObj.details)) {
     return null;
   }
@@ -542,7 +553,7 @@ export function contractErrorResponse(value: unknown): ContractErrorPayload | nu
     details.offerIds = [...rawDetails.offerIds];
   }
   return {
-    message: errorObj.message.trim(),
+    ...summary,
     details,
   };
 }

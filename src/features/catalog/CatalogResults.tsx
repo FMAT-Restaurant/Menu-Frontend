@@ -10,6 +10,7 @@ export interface DisplayedPage { key: string; query: EntryQuery; result: Page<Me
 interface ResultsProps {
   displayed: DisplayedPage | null;
   canWrite?: boolean;
+  canEditEntry?: boolean;
   pageSize: number;
   returnTo: string;
   fetching: boolean;
@@ -84,8 +85,8 @@ export function EntryPagination({ page, totalPages, disabled, onPage }: Readonly
   );
 }
 
-function EntryGrid(props: Readonly<Pick<ResultsProps, "displayed" | "busy" | "returnTo" | "onDelete" | "canWrite">>) {
-  return <div className="entry-grid" aria-label="Entradas administrativas">{props.displayed?.result.data.map((entry) => <EntryCard key={entry.id} entry={entry} busy={props.busy} canWrite={props.canWrite} returnTo={props.returnTo} onDelete={props.onDelete} />)}</div>;
+function EntryGrid(props: Readonly<Pick<ResultsProps, "displayed" | "busy" | "returnTo" | "onDelete" | "canWrite" | "canEditEntry">>) {
+  return <div className="entry-grid" aria-label="Entradas administrativas">{props.displayed?.result.data.map((entry) => <EntryCard key={entry.id} entry={entry} busy={props.busy} canWrite={props.canWrite} canEditEntry={props.canEditEntry} returnTo={props.returnTo} onDelete={props.onDelete} />)}</div>;
 }
 
 function showEmpty(props: Pick<ResultsProps, "displayed" | "olderResults" | "fetching">, count: number) {

@@ -248,15 +248,17 @@ describe("catalogResponse runtime validators", () => {
 
     expect(isRecipeSummary(recipeSummary)).toBe(true);
     expect(isRecipeDetail(recipeDetail)).toBe(true);
-    expect(recipePage({ data: [recipeSummary], meta }).data[0].name).toBe("Arroz al vapor");
-    expect(recipeDetailResponse({ data: recipeDetail }).instructions).toBe("Cocer 20 minutos");
+    const { supplies, ...recipeFields } = recipeSummary;
+    const wireSummary = { ...recipeFields, ingredients: supplies };
+    expect(recipePage({ data: [wireSummary], meta }).data[0].name).toBe("Arroz al vapor");
+    expect(recipeDetailResponse({ data: { ...wireSummary, instructions: recipeDetail.instructions } }).instructions).toBe("Cocer 20 minutos");
     expect(() =>
       recipePage({
-        data: [{ ...recipeSummary, supplies: [{ inventoryItemId: "inv-1", quantity: 0 }] }],
+        data: [{ ...wireSummary, ingredients: [{ inventoryItemId: "inv-1", quantity: 0 }] }],
         meta,
       }),
     ).toThrow("Respuesta de recetas inválida.");
-    expect(() => recipeDetailResponse({ data: recipeSummary })).toThrow("Respuesta de receta inválida.");
+    expect(() => recipeDetailResponse({ data: wireSummary })).toThrow("Respuesta de receta inválida.");
   });
 
   test("validates contractual error payloads and rejects malformed error shapes", () => {

@@ -50,7 +50,7 @@ export interface RecipeFormDialogProps {
   repository?: Pick<
     MenuRepository,
     "createRecipe" | "updateRecipe" | "getRecipe" | "listInventoryItems"
-  >;
+  > & Partial<Pick<MenuRepository, "listRecipes">>;
   onClose(): void;
   onCreated?(created: RecipeDetail): void;
   onCreatedWithPendingEdits?(created: RecipeDetail): void;
@@ -152,6 +152,7 @@ function recipeSubmissionMessage(
     return "No sabemos si se creó la receta. Reintentar recupera el mismo envío; tus cambios posteriores se conservan. No reintentaremos automáticamente.";
   }
   if (pendingAttempt?.status === "requires_new_key") {
+    if (pendingAttempt.lastErrorCode === "LEGACY_CONTRACT") return error || pendingAttempt.lastErrorMessage || "";
     return "Este envío fue rechazado y no puede repetirse como está. Pulsa Iniciar nueva operación para preparar otro envío.";
   }
   return error || "Hay un envío sin confirmar. Reintentar recupera ese envío; tus cambios posteriores se conservan.";
@@ -739,6 +740,7 @@ export function RecipeFormContent({
         scope: buildRecipeCreateScope(),
         storage,
         retainConfirmedResult: true,
+        reviewLegacyAttempt: attempt => attempt.operationKind === "recipe.create" ? "create" : null,
         initialDraft: initialDraft ?? getCurrentDraft(),
         nestedContext,
         buildFinalStageInput: ({ draft, submittedDraftVersion, now }) => ({
@@ -1022,7 +1024,12 @@ export function RecipeFormContent({
   }
 
   const dirty = !exitSucceeded.current && !sameDraft(snapshot, baseDraft.current);
-  function exitBlocked() { return exitUncertain || busy || isSubmittingRef.current || pendingAttempt?.status === "uncertain" || pendingAttempt?.status === "conflict_in_progress" || pendingAttempt?.status === "in_flight" || Boolean(pendingAttempt?.possibleWriteApplied && pendingAttempt.status !== "succeeded"); }
+  function exitBlocked() {
+    if (busy || isSubmittingRef.current) return true;
+    if (pendingAttempt?.lastErrorCode === "LEGACY_CONTRACT") return false;
+    return exitUncertain || pendingAttempt?.status === "uncertain" || pendingAttempt?.status === "conflict_in_progress" ||
+      pendingAttempt?.status === "in_flight" || Boolean(pendingAttempt?.possibleWriteApplied && pendingAttempt.status !== "succeeded");
+  }
   const guard = useEditGuard({ get dirty() { return dirty && !exitSucceeded.current; }, get blocked() { return exitBlocked(); } }, () => { handleVoluntaryClose(); });
   useImperativeHandle(sessionRef, () => ({ back: handleBack, discard: handleVoluntaryClose, hasChanges: () => dirty, isBlocked: exitBlocked }));
 
@@ -1035,19 +1042,52 @@ export function RecipeFormContent({
     if (exitBlocked()) return false;
     activeRef.current = false;
     if (controllerRef.current) {
-      void controllerRef.current.abandonFlow().catch(() => {});
+      if (controllerRef.current.getCurrentAttempt()?.lastErrorCode === "LEGACY_CONTRACT") {
+        controllerRef.current.detachForReload();
+      } else {
+        void controllerRef.current.abandonFlow().catch(() => {});
+      }
     }
     onClose();
     return true;
   }
 
   async function handleStartNewOperation() {
+    const previous = controllerRef.current?.getRecord();
+    if (pendingAttempt?.lastErrorCode === "LEGACY_CONTRACT") {
+      if (!repository?.listRecipes || !previous?.submittedDraft) {
+        setError("Consulta la biblioteca de recetas antes de preparar otro envío.");
+        return;
+      }
+      setBusy(true);
+      try {
+        const submitted = previous.submittedDraft;
+        let page = 1;
+        for (;;) {
+          const candidates = await repository.listRecipes({ q: submitted.name, page, pageSize: 100 });
+          const matching = candidates.data.find(recipe => recipe.name === submitted.name &&
+            recipe.description === submitted.description &&
+            sameDraft(recipe.supplies.map(({ inventoryItemId, quantity }) => ({ inventoryItemId, quantity })), submitted.supplies));
+          if (matching) {
+            setError("Encontramos una receta que coincide con el envío anterior. Revísala en la biblioteca para evitar crear un duplicado.");
+            return;
+          }
+          if (page >= candidates.meta.totalPages) break;
+          page++;
+        }
+      } catch (error) {
+        setError(toSpanishErrorMessage(error, "No se pudo comprobar si la receta anterior se guardó."));
+        return;
+      } finally {
+        setBusy(false);
+      }
+    }
     if (controllerRef.current) {
       await controllerRef.current.abandonFlow().catch(() => {});
       controllerRef.current = null;
     }
     setPendingAttempt(null);
-
+    setExitUncertain(false);
     setError("");
   }
 

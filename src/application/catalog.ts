@@ -72,6 +72,7 @@ export interface RecipeSlotOptionInput {
   sourceType: "RECIPE";
   recipeId: string;
   displayName: string;
+  status?: OfferStatus;
   inventoryItemId?: never;
   quantity?: never;
   unit?: never;
@@ -81,8 +82,9 @@ export interface InventoryItemSlotOptionInput {
   sourceType: "INVENTORY_ITEM";
   inventoryItemId: string;
   quantity: number;
-  unit: string;
+  unit?: string;
   displayName: string;
+  status?: OfferStatus;
   recipeId?: never;
 }
 
@@ -105,7 +107,7 @@ export interface InventorySlotOptionDetail {
   sourceType: "INVENTORY_ITEM";
   inventoryItemId: string;
   quantity: number;
-  unit: string;
+  unit?: string;
 }
 
 export type SlotOptionDetail = RecipeSlotOptionDetail | InventorySlotOptionDetail;
@@ -183,7 +185,7 @@ export type NewInventoryItemSlotOptionUpdate = InventoryOptionSource & {
   status: OfferStatus;
   inventoryItemId: string;
   quantity: number;
-  unit: string;
+  unit?: string;
 };
 
 export type ExistingInventoryItemSlotOptionUpdate = InventoryOptionSource & {
@@ -200,7 +202,7 @@ export type InventoryItemSlotOptionUpdate = NewInventoryItemSlotOptionUpdate | E
 export type SlotOptionUpdate = RecipeSlotOptionUpdate | InventoryItemSlotOptionUpdate;
 
 export interface OfferUpdateDraft {
-  presentationTag: string;
+  presentationTag?: string;
   basePrice?: number;
   status?: OfferStatus;
   composition?: {
@@ -215,7 +217,7 @@ export interface OfferUpdateDraft {
 }
 
 export interface OfferStatusDraft {
-  presentationTag: string;
+  presentationTag?: string;
   status: OfferStatus;
 }
 
@@ -225,7 +227,7 @@ export interface EntryCreateDraft {
   categoryIds: string[];
 }
 
-export interface EntryUpdateDraft extends EntryCreateDraft {
+export interface EntryUpdateDraft extends Partial<EntryCreateDraft> {
   status?: EntryStatus;
   imageId?: string;
 }
@@ -366,6 +368,7 @@ export interface InventoryQuery {
 }
 
 export interface MenuRepository {
+  getPrintableMenu?(signal?: AbortSignal): Promise<{ pdf: Blob; filename: string }>;
   getMenuCatalog(query: CatalogQuery, signal?: AbortSignal): Promise<Page<CatalogViewEntry>>;
   listMenuCatalogCategories(signal?: AbortSignal): Promise<CatalogViewCategories>;
   listEntries(query: EntryQuery, signal?: AbortSignal): Promise<Page<MenuEntry>>;
@@ -379,9 +382,11 @@ export interface MenuRepository {
   getEntry(id: string, signal?: AbortSignal): Promise<MenuEntryDetail>;
   uploadImage(image: File, idempotencyKey: string): Promise<string>;
   uploadEntryImage(image: File, idempotencyKey: string): Promise<string>;
+  getMenuImage?(id: string): Promise<VersionedResource<CatalogImage>>;
+  replaceMenuImage?(id: string, file: File, etag: string): Promise<CatalogImage>;
   createEntry(draft: EntryCreateRequest, idempotencyKey: string): Promise<MenuEntryDetail>;
   updateEntry(id: string, draft: EntryUpdateDraft, etag: string): Promise<MenuEntryDetail>;
-  listOffers(entryId: string | undefined, page: number, pageSize: number, signal?: AbortSignal, excludeOfferId?: string): Promise<Page<MenuOffer>>;
+  listOffers(entryId: string | undefined, page: number, pageSize: number, signal?: AbortSignal, excludeOfferId?: string, excludeArchivedEntries?: boolean): Promise<Page<MenuOffer>>;
   getOffer(id: string, signal?: AbortSignal): Promise<VersionedResource<MenuOfferDetail>>;
   createOffer(entryId: string, draft: OfferCreateDraft, imageId: string, idempotencyKey: string): Promise<MenuOfferDetail>;
   updateOffer(id: string, draft: OfferUpdateDraft, etag: string, idempotencyKey: string, imageId?: string): Promise<MenuOfferDetail>;

@@ -859,22 +859,21 @@ describe("OptionModal Component", () => {
     expect(handleClose).toHaveBeenCalled();
   });
 
-  test("validates inventory item requiring positive quantity and authoritative non-empty unit (O09, O10, O38)", () => {
+  test("requires positive quantity even when the inventory unit is absent (O09, O10, O38)", () => {
     const handleSave = jest.fn();
-    const invWithoutUnit: OptionDraft = {
+    const invWithoutQuantity: OptionDraft = {
       displayName: "Refresco",
       status: "ACTIVE",
       sourceType: "INVENTORY_ITEM",
       inventoryItemId: "inv-soda",
-      quantity: 1,
-      unit: "   ",
+      quantity: 0,
     };
 
     const { rerender } = render(
       <OptionModal
         isOpen={true}
         slotName="Bebidas"
-        initialData={invWithoutUnit}
+        initialData={invWithoutQuantity}
         onSave={handleSave}
         onClose={jest.fn()}
         onOpenRecipePicker={jest.fn()}
@@ -882,10 +881,10 @@ describe("OptionModal Component", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Guardar opción" }));
-    expect(screen.getByText("El artículo de inventario requiere una unidad autoritativa.")).toBeVisible();
+    expect(screen.getByText("El artículo de inventario requiere una cantidad positiva.")).toBeVisible();
     expect(handleSave).not.toHaveBeenCalled();
 
-    // Now provide valid unit and quantity
+    // Correct the quantity without supplying an inventory unit
     const invValid: OptionDraft = {
       displayName: "Refresco",
       status: "ACTIVE",
@@ -893,7 +892,6 @@ describe("OptionModal Component", () => {
       inventoryItemId: "inv-soda",
       inventoryItemName: "Refresco de Cola",
       quantity: 2,
-      unit: "lata",
     };
 
     rerender(
@@ -916,7 +914,6 @@ describe("OptionModal Component", () => {
       inventoryItemId: "inv-soda",
       inventoryItemName: "Refresco de Cola",
       quantity: 2,
-      unit: "lata",
     });
   });
 

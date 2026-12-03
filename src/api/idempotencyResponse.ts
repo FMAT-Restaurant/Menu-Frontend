@@ -485,7 +485,7 @@ export function analyzeIdempotentAttemptError(
   const ctx = extractHttpFailureContext(errorOrContext, operationKind);
   const status = ctx.status ?? null;
   const contractError = contractErrorResponse(ctx.rawBody);
-  const contractCode = contractError?.details?.code;
+  const contractCode = contractError?.code ?? contractError?.details?.code;
   const violations = contractError?.details?.violations ?? [];
   const offerIds = contractError?.details?.offerIds ?? [];
   const analyses = [
@@ -523,7 +523,7 @@ export function analyzeNonIdempotentWriteError(
   const ctx = extractHttpFailureContext(errorOrContext);
   const status = ctx.status ?? null;
   const contractError = contractErrorResponse(ctx.rawBody);
-  const contractCode = contractError?.details?.code;
+  const contractCode = contractError?.code ?? contractError?.details?.code;
   const violations = contractError?.details?.violations ?? [];
   const offerIds = contractError?.details?.offerIds ?? [];
 
@@ -622,7 +622,7 @@ export function analyzeNonIdempotentWriteError(
     return {
       kind: "pre_commit_rejection",
       status,
-      errorCode: contractError?.details?.code ?? `HTTP_${status}`,
+      errorCode: contractCode ?? `HTTP_${status}`,
       message:
         contractError?.message ?? ctx.message ?? "Revisa los datos enviados en la solicitud.",
       requiresResourceReload: false,

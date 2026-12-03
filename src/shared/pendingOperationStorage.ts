@@ -221,8 +221,9 @@ export function isPendingOperationChainRecord<TDraft = unknown>(
     !isFiniteNumber(value.currentStageIndex) ||
     value.currentStageIndex < 0 ||
     !Array.isArray(value.stages) ||
-    value.stages.length === 0 ||
-    value.currentStageIndex >= value.stages.length ||
+    (value.stages.length === 0
+      ? value.scope.formKind !== "entry-edit-draft" || value.currentStageIndex !== 0
+      : value.currentStageIndex >= value.stages.length) ||
     !value.stages.every(isSealedAttempt) ||
     !isNullableString(value.confirmedImageId) ||
     !isNullableString(value.ifMatch) ||

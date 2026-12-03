@@ -3,7 +3,7 @@ import { writeFile } from "node:fs/promises";
 
 const entry = { id: "ux16-entry", brandName: "Entrada UX16", description: "Contexto confirmado", status: "INACTIVE", categoryIds: [], image: null };
 const category = { id: "ux16-category", name: "Categoría UX16", description: "Clasificación", entryCount: 1 };
-const recipe = { id: "ux16-recipe", name: "Receta UX16", description: "Preparación confirmada", supplies: [] };
+const recipe = { id: "ux16-recipe", name: "Receta UX16", description: "Preparación confirmada", ingredients: [] };
 const offer = { id: "ux16-offer", entryId: entry.id, entryName: entry.brandName, presentationTag: "Individual UX16", basePrice: 145, status: "INACTIVE", image: null, slotCount: 0 };
 function collection(data: unknown[], pageSize: number) { return { data, meta: { page: 1, pageSize, total: data.length, totalPages: data.length ? 1 : 0 } }; }
 

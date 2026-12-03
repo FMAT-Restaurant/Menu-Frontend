@@ -232,7 +232,7 @@ export function createMenuApi(
   ): Promise<string> {
     const validatedKey = assertValidIdempotencyKey(idempotencyKey);
     const response = await client.post<unknown>(
-      "/media/images",
+      "/menu/media/images",
       imageMultipart(image),
       {
         headers: { "Idempotency-Key": validatedKey },
@@ -288,6 +288,33 @@ export function createMenuApi(
   }
 
   return {
+    async getPrintableMenu(signal) {
+      const response = await client.get<Blob>("/menu/catalog/printable", {
+        headers: { Accept: "application/pdf" },
+        responseType: "blob",
+        timeout: READ_REQUEST_TIMEOUT_MS,
+        signal,
+      });
+      if (response.data?.type !== "application/pdf") throw new Error("La respuesta no contiene un PDF.");
+      const disposition = response.headers["content-disposition"];
+      const match = typeof disposition === "string" ? /filename\s*=\s*(?:"([^"]+)"|([^;]+))/i.exec(disposition) : null;
+      const filename = (match?.[1] ?? match?.[2])?.trim().split(/[/\\]/).pop();
+      return { pdf: response.data, filename: filename?.toLowerCase().endsWith(".pdf") ? filename : "carta-del-menu.pdf" };
+    },
+
+    async getMenuImage(id) {
+      const response = await client.get<unknown>(`/menu/media/images/${encodeURIComponent(id)}`, { timeout: READ_REQUEST_TIMEOUT_MS });
+      return { data: uploadedImageResponse(response.data), etag: assertStrongEtag(extractHeaderEtag(response.headers), "No se recibió la versión de la imagen.") };
+    },
+
+    async replaceMenuImage(id, file, etag) {
+      const response = await client.put<unknown>(`/menu/media/images/${encodeURIComponent(id)}`, imageMultipart(file), {
+        headers: { "If-Match": assertStrongEtag(etag, "No se recibió la versión de la imagen.") },
+        timeout: IMAGE_UPLOAD_TIMEOUT_MS,
+      });
+      return validateWriteSuccessResponse(response.data, uploadedImageResponse, response.status);
+    },
+
     async getMenuCatalog(query: CatalogQuery, signal?: AbortSignal): Promise<Page<CatalogViewEntry>> {
       const response = await client.get<unknown>("/menu/catalog", {
         params: {
@@ -476,13 +503,14 @@ export function createMenuApi(
         etag,
         "No se recibió una versión fuerte de la entrada. Revisa los datos actuales antes de guardar.",
       );
+      if (draft.imageId !== undefined) throw new Error("Reemplaza el archivo de la imagen antes de guardarla.");
       const response = await client.patch<unknown>(entryPath(id), draft, {
         headers: { "If-Match": strongEtag },
         timeout: WRITE_REQUEST_TIMEOUT_MS,
       });
       return validateWriteSuccessResponse(
         response.data,
-        (raw) => entryDetailResponse(raw),
+        (raw) => entryDetailResponse(raw, response.headers?.etag),
         response.status,
       );
     },
@@ -493,6 +521,7 @@ export function createMenuApi(
       pageSize: number = 12,
       signal?: AbortSignal,
       excludeOfferId?: string,
+      excludeArchivedEntries?: boolean,
     ): Promise<Page<MenuOffer>> {
       const response = await client.get<unknown>("/menu/offers", {
         params: {
@@ -500,6 +529,7 @@ export function createMenuApi(
           page,
           pageSize,
           ...(excludeOfferId ? { excludeOfferId } : {}),
+          ...(excludeArchivedEntries ? { excludeArchivedEntries: true } : {}),
         },
         signal,
         timeout: READ_REQUEST_TIMEOUT_MS,
@@ -566,8 +596,8 @@ export function createMenuApi(
         "No se recibió una versión fuerte de la oferta. Recarga e inténtalo de nuevo.",
       );
       const validatedKey = assertValidIdempotencyKey(idempotencyKey);
-      const body = imageId ? { ...draft, imageId } : draft;
-      const response = await client.patch<unknown>(path, body, {
+      if (imageId !== undefined) throw new Error("Reemplaza el archivo de la imagen antes de guardarla.");
+      const response = await client.patch<unknown>(path, draft, {
         headers: {
           "If-Match": validatedEtag,
           "Idempotency-Key": validatedKey,
@@ -597,7 +627,7 @@ export function createMenuApi(
       const validatedKey = assertValidIdempotencyKey(idempotencyKey);
       const response = await client.patch<unknown>(
         path,
-        { presentationTag: draft.presentationTag, status: draft.status },
+        { status: draft.status },
         {
           headers: {
             "If-Match": validatedEtag,
@@ -690,7 +720,8 @@ export function createMenuApi(
       idempotencyKey: string,
     ): Promise<RecipeDetail> {
       const validatedKey = assertValidIdempotencyKey(idempotencyKey);
-      const response = await client.post<unknown>("/menu/recipes", draft, {
+      const { supplies, ...data } = draft;
+      const response = await client.post<unknown>("/menu/recipes", { ...data, ingredients: supplies }, {
         headers: { "Idempotency-Key": validatedKey },
         timeout: WRITE_REQUEST_TIMEOUT_MS,
       });
@@ -710,13 +741,14 @@ export function createMenuApi(
         etag,
         "No se recibió la versión de la receta (se requiere una versión fuerte). Revisa los datos actuales antes de guardar.",
       );
-      const response = await client.patch<unknown>(recipePath(id), draft, {
+      const { supplies, ...data } = draft;
+      const response = await client.patch<unknown>(recipePath(id), { ...data, ingredients: supplies }, {
         headers: { "If-Match": strongEtag },
         timeout: WRITE_REQUEST_TIMEOUT_MS,
       });
       return validateWriteSuccessResponse(
         response.data,
-        recipeDetailResponse,
+        (raw) => withWriteVersion(recipeDetailResponse(raw), response.headers),
         response.status,
       );
     },

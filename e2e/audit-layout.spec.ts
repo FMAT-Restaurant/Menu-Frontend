@@ -49,7 +49,7 @@ const recipes = [
     id: "rec-1",
     name: "Receta Hamburguesa Clásica",
     description: "Preparación base para carne de res",
-    supplies: [
+    ingredients: [
       { id: "sup-1", inventoryItemId: "inv-carne", inventoryItemName: "Carne molida", quantity: 180, unit: "g" },
     ],
   },

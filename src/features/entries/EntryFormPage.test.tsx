@@ -28,10 +28,12 @@ const entry: MenuEntryDetail = {
   categoryIds: ["category-1"],
 };
 
-type EntryFormRepository = Pick<
+const currentImage = { id: "img-current", url: "https://example.com/entry.png" };
+
+type EntryFormRepository = Required<Pick<
   MenuRepository,
-  "listCategories" | "getEntry" | "uploadEntryImage" | "createEntry" | "updateEntry"
->;
+  "listCategories" | "getEntry" | "uploadEntryImage" | "createEntry" | "updateEntry" | "getMenuImage" | "replaceMenuImage"
+>>;
 
 function repository(): jest.Mocked<EntryFormRepository> {
   return {
@@ -40,6 +42,8 @@ function repository(): jest.Mocked<EntryFormRepository> {
     uploadEntryImage: jest.fn().mockResolvedValue("image-uploaded"),
     createEntry: jest.fn().mockResolvedValue(entry),
     updateEntry: jest.fn().mockResolvedValue(entry),
+    getMenuImage: jest.fn().mockResolvedValue({ data: currentImage, etag: '"image-rev-1"' }),
+    replaceMenuImage: jest.fn().mockResolvedValue(currentImage),
   };
 }
 
@@ -135,8 +139,9 @@ async function chooseValidImage() {
   Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: jest.fn() });
   const file = new File(["image bytes"], "hamburguesa.png", { type: "image/png" });
   fireEvent.change(screen.getByLabelText("Archivo de imagen"), { target: { files: [file] } });
-  await screen.findByRole("img", { name: "Vista previa de la imagen de la entrada" });
-  await waitFor(() => expect(screen.getByRole("button", { name: /Guardar/ })).not.toBeDisabled());
+  await waitFor(() => expect(screen.getByRole("img", { name: "Vista previa de la imagen de la entrada" }))
+    .toHaveAttribute("src", "blob:entry-preview"));
+  await waitFor(() => expect(screen.getByRole("button", { name: /^(Guardar entrada|Reemplazar imagen)$/ })).not.toBeDisabled());
   return file;
 }
 
@@ -231,25 +236,27 @@ test("loads an entry for editing and keeps its current image when no replacement
   fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
 
   await waitFor(() => expect(api.updateEntry).toHaveBeenCalledWith("entry-1", {
-    brandName: "Hamburguesa de la casa",
     description: "Descripción actualizada.",
-    categoryIds: ["category-1"],
   }, '"entry-rev-1"'));
   expect(await screen.findByRole("heading", { name: "Catálogo restaurado ?q=pollo" })).toBeVisible();
 });
 
 test("replaces an image only after validating it and sends the replacement with the edit", async () => {
   const api = repository();
+  api.getEntry.mockResolvedValue({ ...entry, image: currentImage });
   renderPage(api, "/entries/entry-1/edit");
-  await screen.findByDisplayValue("Hamburguesa de la casa");
+  await screen.findByDisplayValue(entry.brandName);
   const replacement = await chooseValidImage();
-  fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+  expect(api.replaceMenuImage).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText("Descripción"), { target: { value: "Con guarnición" } });
+  fireEvent.click(screen.getByRole("button", { name: "Reemplazar imagen" }));
 
-  await waitFor(() => expect(api.updateEntry).toHaveBeenCalledWith("entry-1", expect.objectContaining({
-    categoryIds: ["category-1"],
-    imageId: "image-uploaded",
-  }), '"entry-rev-1"'));
-  expect(api.uploadEntryImage).toHaveBeenCalledWith(replacement, expect.any(String));
+  await screen.findByRole("heading", { name: "Catálogo restaurado" });
+  expect(api.updateEntry).toHaveBeenCalledWith(entry.id, { description: "Con guarnición" }, entry.etag);
+  expect(api.getMenuImage).toHaveBeenCalledWith(currentImage.id);
+  expect(api.replaceMenuImage).toHaveBeenCalledWith(currentImage.id, replacement, '"image-rev-1"');
+  expect(api.updateEntry.mock.invocationCallOrder[0]).toBeLessThan(api.replaceMenuImage.mock.invocationCallOrder[0]);
+  expect(api.uploadEntryImage).not.toHaveBeenCalled();
 });
 
 test("rejects invalid images without calling create or changing the entry", async () => {
@@ -502,7 +509,7 @@ test("category failure keeps assigned categories and retry does not reread the e
   expect(screen.getByLabelText("Nombre comercial")).toHaveValue("Bowl");
   expect(api.getEntry).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
-  await waitFor(() => expect(api.updateEntry).toHaveBeenCalledWith(entry.id, expect.objectContaining({ categoryIds: ["category-1"] }), entry.etag));
+  await waitFor(() => expect(api.updateEntry).toHaveBeenCalledWith(entry.id, { brandName: "Bowl", description: "Con arroz" }, entry.etag));
 });
 
 test("StrictMode and reopening reuse categories rather than sending duplicate completed GETs", async () => {
@@ -545,19 +552,28 @@ test("a real AxiosError locates fields, focuses the summary and preserves the dr
   expect(screen.getByLabelText("Descripción")).toHaveValue("Con arroz");
 });
 
-test.each([false, true])("reuses the same upload after a confirmed persistence rejection (editing=%s)", async (editing) => {
+test.each([false, true])("retains the selected image after a confirmed persistence rejection (editing=%s)", async (editing) => {
   const api = repository();
+  const entryWithImage = { ...entry, image: currentImage };
+  if (editing) api.getEntry.mockResolvedValue(entryWithImage);
   const write = editing ? api.updateEntry : api.createEntry;
-  write.mockRejectedValueOnce(rejected(422)).mockResolvedValue(entry);
+  write.mockRejectedValueOnce(rejected(422)).mockResolvedValue(entryWithImage);
   renderPage(api, editing ? "/entries/entry-1/edit" : "/entries/new");
   if (editing) await screen.findByDisplayValue(entry.brandName);
   const image = await chooseValidImage(); fillIdentity();
-  fireEvent.click(screen.getByRole("button", { name: /Guardar/ }));
+  fireEvent.click(screen.getByRole("button", { name: editing ? "Reemplazar imagen" : "Guardar entrada" }));
   await screen.findByRole("alert");
-  fireEvent.click(screen.getByRole("button", { name: /Guardar/ }));
+  expect(api.replaceMenuImage).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: editing ? "Reemplazar imagen" : "Guardar entrada" }));
   await screen.findByRole("heading", { name: "Catálogo restaurado" });
-  expect(api.uploadEntryImage).toHaveBeenCalledTimes(1);
-  expect(api.uploadEntryImage).toHaveBeenCalledWith(image, expect.any(String));
+  if (editing) {
+    expect(api.uploadEntryImage).not.toHaveBeenCalled();
+    expect(api.replaceMenuImage).toHaveBeenCalledTimes(1);
+    expect(api.replaceMenuImage).toHaveBeenCalledWith(currentImage.id, image, '"image-rev-1"');
+  } else {
+    expect(api.uploadEntryImage).toHaveBeenCalledTimes(1);
+    expect(api.uploadEntryImage).toHaveBeenCalledWith(image, expect.any(String));
+  }
   expect(write).toHaveBeenCalledTimes(2);
   expect(api.getEntry).toHaveBeenCalledTimes(editing ? 1 : 0);
 });
@@ -635,7 +651,7 @@ test("review failure and weak versions preserve the draft, then the user may ado
     .mockResolvedValueOnce({ ...entry, brandName: "Versión vigente", categoryIds: [], etag: '"rev-3"' });
   renderPage(api, "/entries/entry-1/edit"); await screen.findByDisplayValue(entry.brandName);
   await chooseValidImage(); fillIdentity();
-  fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+  fireEvent.click(screen.getByRole("button", { name: "Reemplazar imagen" }));
   fireEvent.click(await screen.findByRole("button", { name: "Revisar entrada actual" }));
   await screen.findByText("Revisa los datos enviados.");
   fireEvent.click(screen.getByRole("button", { name: "Revisar entrada actual" }));
@@ -644,7 +660,7 @@ test("review failure and weak versions preserve the draft, then the user may ado
   await screen.findByText("Versión vigente");
   fireEvent.click(screen.getByRole("button", { name: "Usar datos actuales" }));
   expect(screen.getByLabelText("Nombre comercial")).toHaveValue("Versión vigente");
-  expect(screen.getByRole("button", { name: "Reemplazar imagen" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Seleccionar otra imagen" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Guardar cambios" })).toBeEnabled();
 });
 
@@ -819,12 +835,13 @@ test("invalid replacement blocks the whole update and a late validation cannot r
   const nextFile = new File(["next"], "next.png", { type: "image/png" });
   fireEvent.change(screen.getByLabelText("Archivo de imagen"), { target: { files: [oldFile] } });
   fireEvent.change(screen.getByLabelText("Archivo de imagen"), { target: { files: [nextFile] } });
-  await waitFor(() => expect(screen.getByRole("button", { name: "Guardar cambios" })).toBeEnabled());
+  await waitFor(() => expect(screen.getByRole("button", { name: "Reemplazar imagen" })).toBeEnabled());
   await act(async () => { oldDecode.resolve({ width: 5000, height: 20, close: jest.fn() } as unknown as ImageBitmap); });
   expect(screen.queryByText(/no puede superar 4096/)).not.toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("Archivo de imagen"), { target: { files: [oldFile] } });
   await screen.findByText(/no puede superar 4096/);
   fireEvent.submit(document.querySelector("form")!);
+  expect(api.replaceMenuImage).not.toHaveBeenCalled();
   expect(api.updateEntry).not.toHaveBeenCalled(); expect(api.uploadEntryImage).not.toHaveBeenCalled();
   expect(screen.getByLabelText("Nombre comercial")).toHaveValue(entry.brandName);
 });
@@ -946,6 +963,7 @@ test("acceptReview keeping draft when reviewed entry is ARCHIVED sets active dra
     .mockResolvedValueOnce({ ...entry, status: "ARCHIVED", etag: '"entry-rev-archived"' });
   renderPage(api, "/entries/entry-1/edit");
   await screen.findByDisplayValue(entry.brandName);
+  fireEvent.change(screen.getByLabelText("Descripción"), { target: { value: "Borrador local" } });
   fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
   fireEvent.click(await screen.findByRole("button", { name: "Revisar entrada actual" }));
   const continueBtn = await screen.findByRole("button", { name: "Continuar con mi borrador y versión revisada" });
@@ -1024,7 +1042,8 @@ test("conflict review displays server image URL, reference, or absence alongside
   renderPage(api, "/entries/entry-1/edit");
   await screen.findByDisplayValue(entry.brandName);
   await chooseValidImage();
-  fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+  fireEvent.change(screen.getByLabelText("Descripción"), { target: { value: "Borrador local" } });
+  fireEvent.click(screen.getByRole("button", { name: "Reemplazar imagen" }));
 
   fireEvent.click(await screen.findByRole("button", { name: "Revisar entrada actual" }));
   const reviewSection = await screen.findByRole("region", { name: "Datos actuales de la entrada" });
@@ -1038,9 +1057,12 @@ test("conflict review displays server image URL, reference, or absence alongside
   expect(within(reviewSection).getByRole("img", { name: "Imagen actual de la entrada en el servidor" })).toHaveAttribute("src", "https://example.com/remote.png");
   expect(within(reviewSection).getByText(/Archivo local: hamburguesa\.png/)).toBeVisible();
   fireEvent.click(within(reviewSection).getByRole("button", { name: "Usar datos actuales" }));
+  expect(screen.getByRole("button", { name: "2 categorías seleccionadas" })).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Descripción"), { target: { value: "Descripción revisada" } });
   fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
   await waitFor(() => expect(api.updateEntry).toHaveBeenCalledTimes(2));
-  expect(api.updateEntry.mock.calls[1][1].categoryIds).toEqual(["category-1", "category-missing"]);
+  expect(api.updateEntry.mock.calls[1][1]).toEqual({ description: "Descripción revisada" });
+  expect(api.replaceMenuImage).not.toHaveBeenCalled();
   expect(api.updateEntry.mock.calls[1][2]).toBe('"entry-rev-remote"');
 });
 
@@ -1059,6 +1081,7 @@ test("conflict review displays 'Sin imagen' when server has no image (E02 absenc
 
   renderPage(api, "/entries/entry-1/edit");
   await screen.findByDisplayValue(entry.brandName);
+  fireEvent.change(screen.getByLabelText("Descripción"), { target: { value: "Borrador local" } });
   fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
 
   fireEvent.click(await screen.findByRole("button", { name: "Revisar entrada actual" }));
@@ -1084,9 +1107,7 @@ test("editing text of an ACTIVE entry does NOT include status in update payload 
   expect(api.updateEntry).toHaveBeenCalledWith(
     "entry-1",
     {
-      brandName: "Hamburguesa de la casa",
       description: "Texto editado sin cambio de estado",
-      categoryIds: ["category-1"],
     },
     '"entry-rev-1"',
   );
@@ -1182,9 +1203,17 @@ test("blocks creation without entries write permission", async () => {
   expect(api.createEntry).not.toHaveBeenCalled();
 });
 
+test("does not request an entry for editing without entry read permission", () => {
+  const api = repository();
+  renderPage(api, "/entries/entry-1/edit", undefined, undefined, undefined, ["menu:entries:write"]);
+  expect(screen.getByRole("heading", { name: "Acceso restringido" })).toBeVisible();
+  expect(api.getEntry).not.toHaveBeenCalled();
+  expect(api.listCategories).not.toHaveBeenCalled();
+});
+
 test("allows status-only updates with entries status permission", async () => {
   const api = repository();
-  renderPage(api, "/entries/entry-1/edit", undefined, undefined, undefined, ["menu:entries:status"]);
+  renderPage(api, "/entries/entry-1/edit", undefined, undefined, undefined, ["menu:entries:read", "menu:entries:status"]);
   expect(await screen.findByDisplayValue("Hamburguesa de la casa")).toBeDisabled();
   const status = screen.getByRole("combobox", { name: "Estado administrativo" });
   expect(status).toBeEnabled();
@@ -1197,7 +1226,7 @@ test("allows status-only updates with entries status permission", async () => {
 
 test("hides status and disables image replacement without their permissions", async () => {
   const api = repository();
-  renderPage(api, "/entries/entry-1/edit", undefined, undefined, undefined, ["menu:entries:write"]);
+  renderPage(api, "/entries/entry-1/edit", undefined, undefined, undefined, ["menu:entries:read", "menu:entries:write"]);
   expect(await screen.findByDisplayValue("Hamburguesa de la casa")).toBeEnabled();
   expect(screen.queryByRole("combobox", { name: "Estado administrativo" })).not.toBeInTheDocument();
   expect(screen.getByLabelText("Archivo de imagen")).toBeDisabled();

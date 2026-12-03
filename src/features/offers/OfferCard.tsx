@@ -13,6 +13,7 @@ interface OfferCardProps {
   returnTo: string;
   catalogReturnTo: string;
   canWrite?: boolean;
+  canEditOffer?: boolean;
   canChangeStatus?: boolean;
   onStatusChange(offer: MenuOffer, status: OfferStatus): void;
   onDelete(offer: MenuOffer): void;
@@ -26,6 +27,7 @@ export function OfferCard({
   returnTo,
   catalogReturnTo,
   canWrite = true,
+  canEditOffer = canWrite,
   canChangeStatus = true,
   onStatusChange,
   onDelete,
@@ -79,13 +81,13 @@ export function OfferCard({
         </div>
         <p className="offer-card__composition"><strong>{offer.slotCount}</strong> grupos de composición</p>
       </div>
-      {canWrite && <span className="offer-card__edit">Editar oferta <Icon name="arrow-right" /></span>}
+      {canEditOffer && <span className="offer-card__edit">Editar oferta <Icon name="arrow-right" /></span>}
     </div>
   </>;
 
   return (
     <article className={`offer-card${unavailableClass}`} data-return-key={`offer:${offer.id}`} tabIndex={-1}>
-      {canWrite
+      {canEditOffer
         ? <Link data-return-key={`offer:${offer.id}:edit`} className="offer-card__content" to={editPath} state={{ returnTo, catalogReturnTo }} aria-label={`Abrir oferta ${presentation} para editar`}>{content}</Link>
         : <div className="offer-card__content">{content}</div>}
       <div className="offer-card__actions">

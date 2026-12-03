@@ -64,6 +64,7 @@ test.each(["IDEMPOTENCY_KEY_REUSED", "INVALID_IDEMPOTENCY_KEY"] as const)("RC05:
   </Routes></MemoryRouter>);
   const save = await screen.findByRole("button", { name: "Guardar oferta" });
   await waitFor(() => expect(save).toBeEnabled());
+  fireEvent.change(screen.getByLabelText("Etiqueta de presentación"), { target: { value: "Primer cambio" } });
   fireEvent.click(save);
   await screen.findByText("El envío fue rechazado. Conservamos tus cambios; pulsa Iniciar nueva operación antes de volver a guardar.");
   const oldKey = repository.updateOffer.mock.calls[0][3];

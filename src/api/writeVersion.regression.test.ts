@@ -7,7 +7,7 @@ test.each(["entry", "offer", "recipe"] as const)("RV06: %s conserva la versión 
   const data = kind === "entry"
     ? { id: "e1", brandName: "Entrada", description: "Descripción", categoryIds: [], status: "INACTIVE", image: null }
     : kind === "offer" ? { id: "o1", entryId: "e1", presentationTag: "Oferta", basePrice: 100, status: "INACTIVE", image: null, composition: { slots: [] } }
-      : { id: "r1", name: "Receta", description: "Descripción", instructions: "Preparar", supplies: [] };
+      : { id: "r1", name: "Receta", description: "Descripción", instructions: "Preparar", ingredients: [] };
   const adapter: AxiosAdapter = async config => {
     methods.push(config.method!);
     return { config, data: { data }, headers: { ETag: '"confirmed-version"' }, status: 201, statusText: "Created" };

@@ -30,7 +30,7 @@ test("uploads an image first, then creates an inactive entry with its imageId in
       data: config.data,
       idempotencyKey: config.headers?.get("Idempotency-Key")?.toString(),
     });
-    const upload = config.url === "/media/images";
+    const upload = config.url === "/menu/media/images";
     return {
       config,
       data: {
@@ -66,7 +66,7 @@ test("uploads an image first, then creates an inactive entry with its imageId in
   ).resolves.toEqual(entry);
 
   expect(requests.map(({ method, url }) => `${method} ${url}`)).toEqual([
-    "post /media/images",
+    "post /menu/media/images",
     "post /menu/entries",
   ]);
   expect(isUuidV4(requests[0].idempotencyKey)).toBe(true);
@@ -119,7 +119,7 @@ test("edits an entry with If-Match and preserves its image when no file is selec
   const opened = await api.getEntry(entry.id);
   await expect(
     api.updateEntry(entry.id, draft, opened.etag ?? ""),
-  ).resolves.toEqual(entry);
+  ).resolves.toEqual({ ...entry, etag: '"rev-3"' });
   expect(requests).toEqual([
     {
       method: "get",
@@ -136,62 +136,28 @@ test("edits an entry with If-Match and preserves its image when no file is selec
   ]);
 });
 
-test("uploads a replacement image before PATCH and sends only its id with the current ETag", async () => {
-  const requests: {
-    method?: string;
-    url?: string;
-    data: unknown;
-    ifMatch?: string;
-  }[] = [];
-  const adapter: AxiosAdapter = async (config) => {
-    requests.push({
-      method: config.method,
-      url: config.url,
-      data: config.data,
-      ifMatch: config.headers.get("If-Match")?.toString(),
-    });
-    return {
-      config,
-      data: {
-        data:
-          config.url === "/media/images"
-            ? {
-                id: "image-2",
-                url: "/images/2.png",
-                thumbnailUrl: "/images/2-thumb.png",
-              }
-            : entry,
-      },
-      headers: { etag: '"rev-3"' },
-      status: 200,
-      statusText: "OK",
-    };
+test("replaces an entry image with its own ETag and edits the entry without changing imageId", async () => {
+  const imageId = entry.image.id;
+  const replacement = { ...entry.image, url: "/images/replacement.png" };
+  const file = new File(["new image"], "replacement.png", { type: "image/png" });
+  const imagePath = "/menu/media/images/" + imageId;
+  const requests: Array<{ method?: string; url?: string; body?: unknown; ifMatch?: string }> = [];
+  const adapter: AxiosAdapter = async config => {
+    requests.push({ method: config.method, url: config.url, body: config.data, ifMatch: config.headers.get("If-Match")?.toString() });
+    const data = config.url === imagePath ? (config.method === "get" ? entry.image : replacement) : { ...entry, image: replacement };
+    return { config, data: { data }, headers: { ETag: config.url === imagePath ? '"image-etag"' : '"entry-new"' }, status: 200, statusText: "OK" };
   };
   const api = createMenuApi(axios.create({ baseURL: "/api/v1", adapter }));
-  const image = new File(["new image"], "new.png", { type: "image/png" });
-  const draft = {
-    brandName: "Bowl especial",
-    description: "Con verduras",
-    categoryIds: [],
-    status: "INACTIVE" as const,
-  };
+  const image = await api.getMenuImage!(imageId);
+  await expect(api.replaceMenuImage!(imageId, file, image.etag ?? "")).resolves.toEqual(replacement);
+  await api.updateEntry(entry.id, { brandName: "Bowl especial" }, '"entry-opened"');
 
-  const imageId = await api.uploadEntryImage(image, "11111111-1111-4111-8111-111111111111");
-  await api.updateEntry(entry.id, { ...draft, imageId }, '"rev-opened"');
-  expect(requests.map(({ method, url }) => `${method} ${url}`)).toEqual([
-    "post /media/images",
-    "patch /menu/entries/entry-1",
+  expect(requests.map(({ method, url, ifMatch }) => [method, url, ifMatch])).toEqual([
+    ["get", imagePath, undefined], ["put", imagePath, '"image-etag"'],
+    ["patch", "/menu/entries/entry-1", '"entry-opened"'],
   ]);
-  if (requests[0].data instanceof FormData) {
-    expect(requests[0].data.get("file")).toBe(image);
-  }
-  if (typeof requests[1].data === "string") {
-    expect(JSON.parse(requests[1].data)).toEqual({
-      ...draft,
-      imageId: "image-2",
-    });
-  }
-  expect(requests[1].ifMatch).toBe('"rev-opened"');
+  expect((requests[1].body as FormData).get("file")).toBe(file);
+  expect(JSON.parse(requests[2].body as string)).toEqual({ brandName: "Bowl especial" });
 });
 
 test("rejects image upload when the upload request fails", async () => {
@@ -209,7 +175,7 @@ test("rejects image upload when the upload request fails", async () => {
       "11111111-1111-4111-8111-111111111111",
     ),
   ).rejects.toBe(uploadError);
-  expect(requests).toEqual(["post /media/images"]);
+  expect(requests).toEqual(["post /menu/media/images"]);
 });
 
 test("rejects image upload when the upload response has no imageId", async () => {
@@ -232,7 +198,7 @@ test("rejects image upload when the upload response has no imageId", async () =>
       "11111111-1111-4111-8111-111111111111",
     ),
   ).rejects.toThrow("No se recibió el identificador de la imagen");
-  expect(requests).toEqual(["post /media/images"]);
+  expect(requests).toEqual(["post /menu/media/images"]);
 });
 
 test("does not patch an entry if its current ETag is missing", async () => {
@@ -417,7 +383,7 @@ test("creates an offer uploading its image first, then posting to /menu/entries/
       data: config.data,
       idempotencyKey: config.headers?.get("Idempotency-Key")?.toString(),
     });
-    const isImage = config.url === "/media/images";
+    const isImage = config.url === "/menu/media/images";
     return {
       config,
       data: {
@@ -450,7 +416,7 @@ test("creates an offer uploading its image first, then posting to /menu/entries/
   );
 
   expect(requests.map(({ method, url }) => `${method} ${url}`)).toEqual([
-    "post /media/images",
+    "post /menu/media/images",
     "post /menu/entries/entry-1/offers",
   ]);
   expect(requests[0].idempotencyKey).toBe(uploadKey);
@@ -515,72 +481,33 @@ test("updates an offer with If-Match and Idempotency-Key from opening ETag direc
   });
 });
 
-test("updates an offer uploading new image before PATCH with If-Match and without pre-GET", async () => {
-  const requests: {
-    method?: string;
-    url?: string;
-    data: unknown;
-    ifMatch?: string;
-    idempotencyKey?: string;
-  }[] = [];
-  const adapter: AxiosAdapter = async (config) => {
+test("replaces an offer image separately and keeps idempotency scoped to the offer PATCH", async () => {
+  const imageId = "img-current";
+  const path = "/menu/media/images/" + imageId;
+  const image = { id: imageId, url: "/images/offer.png", thumbnailUrl: "/images/offer-thumb.png" };
+  const requestFile = new File(["new image"], "offer.png", { type: "image/png" });
+  const requests: Array<{ method?: string; url?: string; body?: unknown; version?: string; key?: string }> = [];
+  const adapter: AxiosAdapter = async config => {
     requests.push({
-      method: config.method,
-      url: config.url,
-      data: config.data,
-      ifMatch: config.headers?.get("If-Match")?.toString(),
-      idempotencyKey: config.headers?.get("Idempotency-Key")?.toString(),
+      method: config.method, url: config.url, body: config.data,
+      version: config.headers.get("If-Match")?.toString(), key: config.headers.get("Idempotency-Key")?.toString(),
     });
     return {
-      config,
-      data: {
-        data:
-          config.url === "/media/images"
-            ? {
-                id: "img-new-2",
-                url: "/images/new-2.png",
-                thumbnailUrl: "/images/new-2-thumb.png",
-              }
-            : offerDetail,
-      },
-      headers: { etag: '"offer-rev-6"' },
-      status: 200,
-      statusText: "OK",
+      config, data: { data: config.url === path ? image : offerDetail }, headers: { etag: '"image-v2"' },
+      status: 200, statusText: "OK",
     };
   };
   const api = createMenuApi(axios.create({ baseURL: "/api/v1", adapter }));
-  const newImage = new File(["new image bytes"], "replacement.png", {
-    type: "image/png",
-  });
-  const updateDraft = {
-    presentationTag: "Individual",
-    basePrice: 170,
-    status: "ACTIVE" as const,
-    composition: offerDetail.composition,
-  };
+  const key = "77777777-7777-4777-8777-777777777777";
+  await api.updateOffer("offer-1", { basePrice: 170 }, '"offer-rev-5"', key);
+  await api.replaceMenuImage!(imageId, requestFile, '"image-v1"');
 
-  const uploadKey = "44444444-4444-4444-8444-444444444444";
-  const patchKey = "77777777-7777-4777-8777-777777777777";
-  const openingEtag = '"offer-rev-5"';
-
-  const newImageId = await api.uploadImage(newImage, uploadKey);
-  await api.updateOffer("offer-1", updateDraft, openingEtag, patchKey, newImageId);
-
-  expect(requests.map(({ method, url }) => `${method} ${url}`)).toEqual([
-    "post /media/images",
-    "patch /menu/offers/offer-1",
+  expect(requests.map(({ method, url, version, key: requestKey }) => [method, url, version, requestKey])).toEqual([
+    ["patch", "/menu/offers/offer-1", '"offer-rev-5"', key],
+    ["put", path, '"image-v1"', undefined],
   ]);
-  if (requests[0].data instanceof FormData) {
-    expect(requests[0].data.get("file")).toBe(newImage);
-  }
-  if (typeof requests[1].data === "string") {
-    expect(JSON.parse(requests[1].data)).toEqual({
-      ...updateDraft,
-      imageId: "img-new-2",
-    });
-  }
-  expect(requests[1].ifMatch).toBe('"offer-rev-5"');
-  expect(requests[1].idempotencyKey).toBe(patchKey);
+  expect(JSON.parse(requests[0].body as string)).toEqual({ basePrice: 170 });
+  expect((requests[1].body as FormData).get("file")).toBe(requestFile);
 });
 
 test("handles concurrent offer modification with 412 Precondition Failed directly without silent pre-GET (A01, A08)", async () => {
@@ -693,7 +620,7 @@ test("executes sealed JSON and multipart attempts via executeSealedAttemptWithCl
   const uploadAttempt = createSealedAttempt({
     operationKind: "image.upload",
     method: "POST",
-    endpointPath: "/media/images",
+    endpointPath: "/menu/media/images",
     payload: sealMultipartFilePayload(
       new Blob(["bytes"], { type: "image/png" }),
       "pic.png",
@@ -724,7 +651,7 @@ test("executes sealed JSON and multipart attempts via executeSealedAttemptWithCl
   expect(captured).toEqual([
     {
       method: "post",
-      url: "/media/images",
+      url: "/menu/media/images",
       idempotencyKey: "11111111-2222-4333-8444-555555555555",
       ifMatch: undefined,
       timeout: 120000,

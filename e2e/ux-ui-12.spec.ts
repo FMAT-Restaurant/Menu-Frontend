@@ -31,7 +31,7 @@ for (const [width, moduleWidth] of [[320, 320], [390, 390], [600, 600], [740, 74
         await route.fulfill({ json: { data: { id: "entry-ux12", brandName: "Entrada UX12", description: "", status: "ACTIVE", categoryIds: [], categories: [], offerCount: 1 } } }); return;
       }
       if (path === "/api/v1/menu/recipes") {
-        await route.fulfill({ json: { data: [{ id: "recipe-ux12", name: "Receta base", description: "", supplies: [] }], meta: { page: 1, pageSize: 10, total: 1, totalPages: 1 } } }); return;
+        await route.fulfill({ json: { data: [{ id: "recipe-ux12", name: "Receta base", description: "", ingredients: [] }], meta: { page: 1, pageSize: 10, total: 1, totalPages: 1 } } }); return;
       }
       unexpected.push(`${request.method()} ${path}`); await route.fulfill({ status: 500, json: { message: "Unexpected UX12 fixture request" } });
     });

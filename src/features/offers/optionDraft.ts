@@ -24,7 +24,7 @@ type RecipeMetadata = Pick<OptionDraft, "recipeName" | "hasRecipeAssignmentInten
 export type ValidatedOptionDraft = OptionIdentity & { displayName: string; status: OfferStatus } & (
   | ({ sourceType: "RECIPE"; recipeId: string; inventoryItemId?: never; quantity?: never; unit?: never } & RecipeMetadata)
   | ({ sourceType: "RECIPE"; optionId: string; recipeId?: string; inventoryItemId?: never; quantity?: never; unit?: never } & RecipeMetadata)
-  | { sourceType: "INVENTORY_ITEM"; inventoryItemId: string; inventoryItemName?: string; quantity: number; unit: string; recipeId?: never }
+  | { sourceType: "INVENTORY_ITEM"; inventoryItemId: string; inventoryItemName?: string; quantity: number; unit?: string; recipeId?: never }
   | { sourceType: "INVENTORY_ITEM"; optionId: string; inventoryItemId?: string; inventoryItemName?: string; quantity?: number; unit?: string; recipeId?: never }
 );
 
@@ -92,9 +92,6 @@ function validateInventoryDraft(
     !Number.isFinite(draft.quantity) || draft.quantity <= 0) {
     return { valid: false, message: "El artículo de inventario requiere una cantidad positiva." };
   }
-  if (!hasText(draft.unit)) {
-    return { valid: false, message: "El artículo de inventario requiere una unidad autoritativa." };
-  }
   return {
     valid: true,
     value: {
@@ -103,7 +100,7 @@ function validateInventoryDraft(
       inventoryItemId: draft.inventoryItemId,
       inventoryItemName: draft.inventoryItemName,
       quantity: draft.quantity,
-      unit: draft.unit.trim(),
+      unit: draft.unit?.trim(),
     },
   };
 }
@@ -127,7 +124,7 @@ export function validateOptionDraft(draft: OptionDraft, mode: "create" | "update
     originalSourceType: draft.originalSourceType,
     ...(draft.isAvailable !== undefined ? { isAvailable: draft.isAvailable } : {}),
     displayName: draft.displayName.trim(),
-    status: mode === "create" ? "ACTIVE" as const : draft.status,
+    status: draft.status,
   };
   if (common.status !== "ACTIVE" && common.status !== "INACTIVE") {
     return { valid: false, message: "El estado de la opción no es válido." };
@@ -156,7 +153,7 @@ function recipeOptionRequest(
   const source = { sourceType: "RECIPE" as const, displayName: option.displayName };
   if (mode === "create") {
     if (!option.recipeId) throw new Error("Debes elegir una receta de la biblioteca.");
-    return { ...source, recipeId: option.recipeId };
+    return { ...source, recipeId: option.recipeId, ...(option.status === "INACTIVE" ? { status: option.status } : {}) };
   }
   if (!option.optionId) {
     if (!option.recipeId) throw new Error("Debes elegir una receta de la biblioteca.");
@@ -174,12 +171,12 @@ function inventoryOptionRequest(
   if (mode === "update" && option.optionId) {
     return { ...source, optionId: option.optionId, status: option.status,
       ...(option.inventoryItemId !== undefined ? { inventoryItemId: option.inventoryItemId } : {}),
-      ...(option.quantity !== undefined ? { quantity: option.quantity } : {}),
-      ...(option.unit !== undefined ? { unit: option.unit } : {}) };
+      ...(option.quantity !== undefined ? { quantity: option.quantity } : {}) };
   }
-  if (option.inventoryItemId === undefined || option.quantity === undefined || option.unit === undefined) {
-    throw new Error("El nuevo origen de inventario requiere artículo, cantidad y unidad.");
+  if (option.inventoryItemId === undefined || option.quantity === undefined) {
+    throw new Error("El nuevo origen de inventario requiere artículo y cantidad.");
   }
-  const complete = { ...source, inventoryItemId: option.inventoryItemId, quantity: option.quantity, unit: option.unit };
-  return mode === "create" ? complete : { ...complete, status: option.status };
+  const complete = { ...source, inventoryItemId: option.inventoryItemId, quantity: option.quantity };
+  if (mode === "update") return { ...complete, status: option.status };
+  return { ...complete, ...(option.status === "INACTIVE" ? { status: option.status } : {}) };
 }

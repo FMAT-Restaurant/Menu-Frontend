@@ -5,7 +5,8 @@ function observeDemo(page: Page) {
   const apiRequests: string[] = [];
   const errors: string[] = [];
   page.on("request", request => {
-    if (new URL(request.url()).pathname.startsWith("/api/")) apiRequests.push(request.url());
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith("/api/") || path === "/items") apiRequests.push(request.url());
   });
   page.on("pageerror", error => errors.push(error.message));
   return () => {
@@ -44,6 +45,7 @@ test("categories and recipes can be created and edited through their real dialog
   await editCategory.getByRole("button", { name: "Guardar cambios" }).click();
   await expect(page.getByRole("heading", { name: "Desayunos editados" })).toBeVisible();
   await page.getByRole("link", { name: /Volver al menú/ }).click();
+  await expect(page.getByRole("heading", { name: "Entradas del menú", exact: true })).toBeFocused();
   await page.getByRole("link", { name: "Biblioteca de recetas" }).click();
   await expect(page.getByRole("article", { name: "Hamburguesa de res" })).toContainText("Carne de res");
   await page.getByRole("button", { name: /Nueva receta/ }).click();
@@ -81,6 +83,7 @@ test("entry uploads, editing, offer composition and state changes work without A
   await page.getByLabel("Nombre comercial").fill("Entrada demo editada");
   await page.getByRole("button", { name: "Guardar cambios", exact: true }).click();
   await page.getByRole("link", { name: "Ver ofertas de Entrada demo editada" }).click();
+  await expect(page.getByRole("heading", { name: "Ofertas de Entrada demo editada", exact: true })).toBeFocused();
   await page.getByRole("link", { name: "Crear primera oferta" }).click();
   await page.getByLabel("Etiqueta de presentación").fill("Presentación demo");
   await page.getByLabel("Precio base").fill("125");
@@ -106,7 +109,8 @@ test("entry uploads, editing, offer composition and state changes work without A
   assertDemo();
 
   await page.reload();
-  await expect(page.getByRole("alert")).toContainText("La entrada solicitada ya no existe.");
+  await expect(page.getByRole("heading", { name: "Entrada no encontrada", exact: true })).toBeVisible();
+  await expect(page.getByRole("alert", { name: "Entrada no encontrada" })).toContainText("La entrada solicitada ya no existe.");
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Hamburguesa clásica", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Entrada demo editada", exact: true })).toHaveCount(0);

@@ -129,7 +129,7 @@ test("changes offer status from its inline status control and refreshes only off
   await waitFor(() =>
     expect(repository.setOfferStatus).toHaveBeenCalledWith(
       "offer-1",
-      { presentationTag: "Individual", status: "INACTIVE" },
+      { status: "INACTIVE" },
       '"offer-rev-1"',
       expect.any(String),
     ),

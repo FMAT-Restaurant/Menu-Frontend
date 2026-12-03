@@ -79,7 +79,7 @@ declare global {
 // Configuración en runtime: el contenedor (/runtime-config.js) o el Shell definen window.MENU_CONFIG.
 // Sin configuración se usan rutas relativas al mismo origen.
 const menuBaseUrl = window.MENU_CONFIG?.apiBaseUrl || "/api/v1/menu";
-const inventoryBaseUrl = window.MENU_CONFIG?.inventoryApiBaseUrl || "/api/v1";
+const inventoryBaseUrl = window.MENU_CONFIG?.inventoryApiBaseUrl || "/";
 
 function createDefaultRepository(token?: string): MenuRepository {
   // `stripPrefix` evita duplicar `/menu` cuando la base ya termina en `/api/v1/menu`.
@@ -142,7 +142,7 @@ export function createMenuRoutes(repository: MenuRepository = defaultRepository,
       <Route path="/menu" element={<Navigate to="/" replace />} />
       <Route path="/carta" element={<RequirePermission permission="menu:catalog:print"><PrintableMenuPage repository={repository} /></RequirePermission>} />
       <Route path="/entries/new" element={<RequirePermission permission="menu:entries:write"><EntryFormPage repository={repository} /></RequirePermission>} />
-      <Route path="/entries/:entryId/edit" element={<RequirePermission permission="menu:entries:write"><EntryFormPage repository={repository} /></RequirePermission>} />
+      <Route path="/entries/:entryId/edit" element={<EntryFormPage repository={repository} />} />
       <Route path="/entries/:entryId/offers" element={<RequirePermission permission="menu:offers:read"><OffersPage repository={repository} /></RequirePermission>} />
       <Route path="/offers" element={<RequirePermission permission="menu:offers:read"><OffersPage repository={repository} /></RequirePermission>} />
       <Route path="/entries/:entryId/offers/new" element={<RequirePermission permission="menu:offers:read"><OfferFormPage repository={repository} /></RequirePermission>} />

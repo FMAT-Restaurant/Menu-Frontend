@@ -264,3 +264,9 @@
     height: 28px;
   }
 }
+.carta-pdf {
+  display: block;
+  width: 100%;
+  min-height: 70vh;
+  border: 0;
+}
